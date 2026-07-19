@@ -1,4 +1,4 @@
-import { BrowserRouter, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Link, Route, Routes } from "react-router-dom";
 import { StoreProvider } from "./state/store";
 import { ErrorBoundary } from "./components/ui/ErrorBoundary";
 import { OfflineBanner } from "./components/ui/OfflineBanner";
@@ -22,6 +22,17 @@ export default function App() {
               <Route path="/recos" element={<RecosScreen />} />
               <Route path="/profil" element={<ProfileScreen />} />
               <Route path="/livre/:id" element={<BookScreen />} />
+              <Route
+                path="*"
+                element={
+                  <div className="pt-10 text-center flex flex-col items-center gap-4">
+                    <p className="m-0 prose-measure">Cette page n'existe pas. Tes livres, si.</p>
+                    <Link to="/" className="btn">
+                      Retour à la bibliothèque
+                    </Link>
+                  </div>
+                }
+              />
             </Routes>
           </main>
           <TabBar />

@@ -34,7 +34,10 @@ export function BookScreen() {
   return (
     <div className="flex flex-col gap-5 pt-6">
       <nav aria-label="Fil d'Ariane">
-        <Link to="/" className="text-sm text-ink-soft underline underline-offset-4">
+        <Link
+          to="/"
+          className="inline-flex items-center min-h-[44px] text-sm text-ink-soft underline underline-offset-4"
+        >
           ← Bibliothèque
         </Link>
       </nav>
@@ -57,7 +60,7 @@ export function BookScreen() {
               href={olWorkUrl(book.ol.workKey)}
               target="_blank"
               rel="noopener"
-              className="text-sm underline underline-offset-4"
+              className="inline-flex items-center min-h-[44px] text-sm underline underline-offset-4"
             >
               Voir sur Open Library
             </a>
