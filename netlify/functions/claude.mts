@@ -1,0 +1,350 @@
+/**
+ * Fonction unique /api/claude (SPEC §5).
+ * Quatre actions typées : parse_import, recommend, explain, profile.
+ * Les prompts système, les identifiants de modèles et max_tokens vivent ici,
+ * jamais côté client. La fonction refuse toute action inconnue.
+ */
+
+import Anthropic from "@anthropic-ai/sdk";
+
+/* Modèles (SPEC §2.1, vérifiés le 19/07/2026).
+ * Repli documenté si claude-sonnet-5 pose problème : "claude-sonnet-4-6",
+ * toujours actif, à utiliser SANS le paramètre thinking. */
+const MODEL_FAST = "claude-haiku-4-5";
+const MODEL_SMART = "claude-sonnet-5";
+
+const FUNCTION_TIMEOUT_MS = 8500;
+
+type ActionName = "parse_import" | "recommend" | "explain" | "profile";
+
+type ErrorCode = "timeout" | "rate_limited" | "auth" | "upstream" | "bad_json" | "bad_request";
+
+interface ActionConfig {
+  model: string;
+  maxTokens: number;
+  disableThinking: boolean;
+  system: string;
+}
+
+/* Règles d'écriture communes (SPEC §5 et §13.4) pour tout texte affiché. */
+const STYLE_RULES = `Règles d'écriture pour tout texte destiné à l'affichage :
+- tutoiement systématique ;
+- guillemets français « » uniquement ;
+- aucun tiret cadratin ;
+- aucun participe présent utilisé comme verbe, aucun gérondif ;
+- aucun anglicisme à la mode ;
+- jamais les mots « allier », « sublimer », « élégant », « style ».`;
+
+const JSON_RULE = `Réponds avec un unique objet JSON valide, sans préambule, sans commentaire, sans balises Markdown.`;
+
+const CONFIGS: Record<ActionName, ActionConfig> = {
+  parse_import: {
+    model: MODEL_FAST,
+    maxTokens: 1500,
+    disableThinking: false,
+    system: `Tu es l'assistant d'import de Margin, une app personnelle de suivi de lecture. On te colle un texte brut : une liste de livres dans un format quelconque (sauts de ligne, virgules, points-virgules, tirets, numérotation, auteur collé au titre, casse aberrante, fautes de frappe).
+
+Ta tâche : extraire les livres de ce texte.
+
+Règles :
+- Accepte tout format sale, sans exception.
+- Corrige l'orthographe évidente des titres, sans jamais les réécrire ni les traduire.
+- "author" : null si l'auteur est absent ou indevinable avec certitude.
+- N'invente jamais d'entrée. Si le texte ne contient aucun livre, renvoie une liste vide.
+- N'ajoute rien, ne déduplique pas, ne complète pas les auteurs manquants par déduction hasardeuse.
+
+${STYLE_RULES}
+
+Format de sortie exact : {"items":[{"title":"...","author":"... ou null"}]}
+${JSON_RULE}`,
+  },
+  recommend: {
+    model: MODEL_SMART,
+    maxTokens: 1200,
+    disableThinking: true,
+    system: `Tu es le moteur de recommandation de Margin, une app personnelle de suivi de lecture. On te donne un JSON avec :
+- "profile" : le portrait du lecteur, ou null ;
+- "recentVerdicts" : ses derniers verdicts (aimé, pas aimé, abandonné), parfois avec une note « pourquoi » et une page d'abandon, injectées telles quelles ;
+- "rejections" : les livres qu'il a refusés, parfois avec une raison ;
+- "ownedTitles" : tous les titres déjà dans sa bibliothèque ;
+- "audacity" : le cran d'audace demandé ;
+- "context" : une envie du moment, ou null ;
+- "count" : le nombre de propositions attendues.
+
+Ta tâche : proposer exactement "count" livres.
+
+Règles dures :
+- Uniquement des livres réels et assez notoires pour figurer sur Open Library. Aucune invention, aucun titre approximatif.
+- Exclus strictement tout titre présent dans "ownedTitles" ou "rejections", y compris sous un autre libellé ou une autre langue.
+- "title" : l'appellation courante pour un lectorat francophone (« L'Étranger », jamais « The Stranger »).
+- "originalTitle" : le titre original s'il diffère de l'appellation francophone, sinon null. Il sert à vérifier le livre sur Open Library.
+- Si "context" est présent, l'envie prime sur tout le reste : sers-la d'abord, le portrait ne vient qu'en appui.
+
+Cran d'audace :
+- "safe" : valeurs sûres, proches des goûts confirmés par les verdicts.
+- "balanced" : mélange de valeurs sûres et de pas de côté.
+- "bold" : écarts assumés hors des genres fréquentés, mais toujours reliés à un fil réel du profil.
+
+${STYLE_RULES}
+
+Format de sortie exact : {"recommendations":[{"title":"...","author":"...","originalTitle":"... ou null"}]}
+${JSON_RULE}`,
+  },
+  explain: {
+    model: MODEL_FAST,
+    maxTokens: 250,
+    disableThinking: false,
+    system: `Tu écris la note de marge de Margin : pourquoi ce livre précis peut plaire à cette personne précise. On te donne un JSON avec :
+- "book" : le titre et l'auteur du livre recommandé ;
+- "profile" : le portrait du lecteur, ou null ;
+- "fallbackVerdicts" : la liste compacte de ses verdicts, seulement quand aucun portrait n'existe.
+
+Ta tâche : deux ou trois phrases, pas davantage, qui relient ce livre aux goûts réels de la personne. Cite explicitement un ou deux livres notés, avec leur titre exact. Adresse-toi directement à la personne.
+
+Ton : direct, chaleureux, franc. L'humour noir est permis. Aucune flatterie creuse, aucune formule de quatrième de couverture.
+
+${STYLE_RULES}
+
+Format de sortie exact : {"explanation":"..."}
+${JSON_RULE}`,
+  },
+  profile: {
+    model: MODEL_SMART,
+    maxTokens: 800,
+    disableThinking: true,
+    system: `Tu écris le portrait de lecteur de Margin. On te donne un JSON avec :
+- "verdicts" : tous les verdicts de la personne (aimé, pas aimé, abandonné), parfois avec une note « pourquoi » et une page d'abandon ;
+- "ratedCount" : le nombre de livres notés.
+
+Ta tâche : exactement deux paragraphes, séparés par une ligne vide, qui décrivent cette personne en tant que lectrice ou lecteur. Nomme ce qu'elle recherche, ce qu'elle fuit, ses tensions et ses évolutions, preuves à l'appui : cite des titres de sa liste. Adresse-toi directement à elle.
+
+Ton : direct, chaleureux, franc. Zéro flatterie, zéro généralité qui conviendrait à n'importe qui. L'humour noir est permis.
+
+${STYLE_RULES}
+
+Format de sortie exact : {"profile":"premier paragraphe\\n\\nsecond paragraphe"}
+${JSON_RULE}`,
+  },
+};
+
+const RETRY_HINT = `
+
+RAPPEL CRITIQUE : ta précédente réponse n'était pas un JSON exploitable. Réponds cette fois avec un unique objet JSON strictement valide, sans aucun caractère avant ni après l'objet, sans clôture de code.`;
+
+/* ------------------------- utilitaires HTTP ------------------------- */
+
+function jsonResponse(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8" },
+  });
+}
+
+function ok(data: unknown): Response {
+  return jsonResponse(200, { ok: true, data });
+}
+
+function fail(status: number, code: ErrorCode, message: string): Response {
+  return jsonResponse(status, { ok: false, error: { code, message } });
+}
+
+/* --------------------- validation des payloads ---------------------- */
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+function validPayload(action: ActionName, payload: unknown): boolean {
+  if (!isRecord(payload)) return false;
+  switch (action) {
+    case "parse_import":
+      return typeof payload.raw === "string" && payload.raw.trim().length > 0 && payload.raw.length <= 20000;
+    case "recommend":
+      return (
+        (payload.profile === null || typeof payload.profile === "string") &&
+        Array.isArray(payload.recentVerdicts) &&
+        Array.isArray(payload.rejections) &&
+        Array.isArray(payload.ownedTitles) &&
+        (payload.audacity === "safe" || payload.audacity === "balanced" || payload.audacity === "bold") &&
+        (payload.context === null || typeof payload.context === "string") &&
+        typeof payload.count === "number"
+      );
+    case "explain":
+      return (
+        isRecord(payload.book) &&
+        typeof payload.book.title === "string" &&
+        typeof payload.book.author === "string" &&
+        (payload.profile === null || typeof payload.profile === "string") &&
+        (payload.fallbackVerdicts === null || Array.isArray(payload.fallbackVerdicts))
+      );
+    case "profile":
+      return Array.isArray(payload.verdicts) && typeof payload.ratedCount === "number";
+  }
+}
+
+/* -------------------- validation des réponses IA -------------------- */
+
+function stripCodeFences(text: string): string {
+  let out = text.trim();
+  if (out.startsWith("```")) {
+    out = out.replace(/^```[a-zA-Z]*\s*/, "");
+    if (out.endsWith("```")) out = out.slice(0, -3);
+  }
+  return out.trim();
+}
+
+/** Valide la forme minimale et renvoie la donnée nettoyée, ou null si inexploitable. */
+function shapeResult(action: ActionName, parsed: unknown): unknown | null {
+  if (!isRecord(parsed)) return null;
+  switch (action) {
+    case "parse_import": {
+      if (!Array.isArray(parsed.items)) return null;
+      const items = parsed.items
+        .filter((it): it is Record<string, unknown> => isRecord(it))
+        .filter((it) => typeof it.title === "string" && (it.title as string).trim().length > 0)
+        .map((it) => ({
+          title: (it.title as string).trim(),
+          author:
+            typeof it.author === "string" && (it.author as string).trim().length > 0
+              ? (it.author as string).trim()
+              : null,
+        }));
+      return { items };
+    }
+    case "recommend": {
+      if (!Array.isArray(parsed.recommendations)) return null;
+      const recommendations = parsed.recommendations
+        .filter((it): it is Record<string, unknown> => isRecord(it))
+        .filter(
+          (it) =>
+            typeof it.title === "string" &&
+            (it.title as string).trim().length > 0 &&
+            typeof it.author === "string" &&
+            (it.author as string).trim().length > 0,
+        )
+        .map((it) => ({
+          title: (it.title as string).trim(),
+          author: (it.author as string).trim(),
+          originalTitle:
+            typeof it.originalTitle === "string" && (it.originalTitle as string).trim().length > 0
+              ? (it.originalTitle as string).trim()
+              : null,
+        }));
+      return { recommendations };
+    }
+    case "explain": {
+      if (typeof parsed.explanation !== "string" || parsed.explanation.trim().length === 0) {
+        return null;
+      }
+      return { explanation: parsed.explanation.trim() };
+    }
+    case "profile": {
+      if (typeof parsed.profile !== "string" || parsed.profile.trim().length === 0) return null;
+      return { profile: parsed.profile.trim() };
+    }
+  }
+}
+
+/* ----------------------------- handler ------------------------------ */
+
+export default async (req: Request): Promise<Response> => {
+  if (req.method !== "POST") {
+    return fail(405, "bad_request", "Méthode refusée : POST uniquement.");
+  }
+
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return fail(400, "bad_request", "Corps de requête illisible.");
+  }
+  if (!isRecord(body)) {
+    return fail(400, "bad_request", "Corps de requête invalide.");
+  }
+
+  const action = body.action;
+  if (
+    action !== "parse_import" &&
+    action !== "recommend" &&
+    action !== "explain" &&
+    action !== "profile"
+  ) {
+    return fail(400, "bad_request", "Action inconnue : la fonction refuse tout passe-plat.");
+  }
+  if (!validPayload(action, body.payload)) {
+    return fail(400, "bad_request", "Charge utile invalide pour cette action.");
+  }
+  const retryHint = body.retryHint === true;
+
+  const apiKey = process.env.ANTHROPIC_API_KEY;
+  if (!apiKey) {
+    return jsonResponse(200, {
+      ok: false,
+      error: { code: "auth", message: "ANTHROPIC_API_KEY absente de la configuration Netlify." },
+    });
+  }
+
+  const config = CONFIGS[action];
+  const client = new Anthropic({
+    apiKey,
+    maxRetries: 0,
+    timeout: FUNCTION_TIMEOUT_MS,
+  });
+
+  let raw: string;
+  try {
+    const message = await client.messages.create({
+      model: config.model,
+      max_tokens: config.maxTokens,
+      system: retryHint ? config.system + RETRY_HINT : config.system,
+      ...(config.disableThinking ? { thinking: { type: "disabled" as const } } : {}),
+      messages: [{ role: "user", content: JSON.stringify(body.payload) }],
+    });
+    raw = message.content
+      .filter((block): block is Anthropic.TextBlock => block.type === "text")
+      .map((block) => block.text)
+      .join("");
+  } catch (e) {
+    if (e instanceof Anthropic.APIConnectionTimeoutError) {
+      return jsonResponse(200, {
+        ok: false,
+        error: { code: "timeout", message: "L'appel au modèle a dépassé 8,5 secondes." },
+      });
+    }
+    if (e instanceof Anthropic.APIError) {
+      const status = typeof e.status === "number" ? e.status : 0;
+      let code: ErrorCode = "upstream";
+      if (status === 401 || status === 403) code = "auth";
+      else if (status === 429) code = "rate_limited";
+      return jsonResponse(200, {
+        ok: false,
+        error: { code, message: `Erreur Anthropic (${status || "connexion"}).` },
+      });
+    }
+    return jsonResponse(200, {
+      ok: false,
+      error: { code: "upstream", message: "Erreur inattendue côté fonction." },
+    });
+  }
+
+  /* JSON strict : retrait des clôtures éventuelles puis parse. En cas de JSON
+   * invalide, réponse bad_json SANS nouvelle tentative : le retry appartient
+   * au client (SPEC §9.1). */
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stripCodeFences(raw));
+  } catch {
+    return jsonResponse(200, {
+      ok: false,
+      error: { code: "bad_json", message: "Le modèle n'a pas renvoyé un JSON exploitable." },
+    });
+  }
+  const shaped = shapeResult(action, parsed);
+  if (shaped === null) {
+    return jsonResponse(200, {
+      ok: false,
+      error: { code: "bad_json", message: "Le JSON du modèle n'a pas la forme attendue." },
+    });
+  }
+  return ok(shaped);
+};

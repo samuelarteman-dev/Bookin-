@@ -1,0 +1,14 @@
+# Dépendances et sorties de build
+node_modules/
+dist/
+
+# Secrets : jamais dans le dépôt
+.env
+.env.*
+
+# Netlify local
+.netlify/
+
+# Divers
+*.tsbuildinfo
+.DS_Store
