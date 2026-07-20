@@ -91,6 +91,9 @@ ${JSON_RULE}`,
 - "rejections" : les livres qu'il a refusés, parfois avec une raison ;
 - "ownedTitles" : tous les titres déjà dans sa bibliothèque ;
 - "audacity" : le cran d'audace demandé ;
+- "density" : le niveau d'effort demandé, si l'axe est réglé ("easy" ou "demanding") ;
+- "pace" : la vitesse de récit demandée, si l'axe est réglé ("fast" ou "slow") ;
+- "length" : la longueur demandée, si l'axe est réglé ("short" ou "long") ;
 - "context" : une envie du moment, ou null ;
 - "count" : le nombre de propositions attendues.
 
@@ -107,6 +110,11 @@ Cran d'audace :
 - "safe" : valeurs sûres, proches des goûts confirmés par les verdicts.
 - "balanced" : mélange de valeurs sûres et de pas de côté.
 - "bold" : écarts assumés hors des genres fréquentés, mais toujours reliés à un fil réel du profil.
+
+Axes de personnalisation : chaque axe présent est une contrainte dure, pas une nuance. Un axe absent est indifférent.
+- "density" : "easy" = des livres qui se lisent sans effort, fluides, immédiats ; "demanding" = des livres exigeants, denses, qui demandent de la concentration et la récompensent.
+- "pace" : "fast" = le récit avance vite, tension, événements ; "slow" = lent et contemplatif, l'atmosphère prime sur l'intrigue.
+- "length" : "short" = moins de 250 pages, strictement ; "long" = des livres amples, au moins 450 pages, où le lecteur s'installe.
 
 ${STYLE_RULES}
 
@@ -226,6 +234,9 @@ function validPayload(action: ActionName, payload: unknown): boolean {
         Array.isArray(payload.rejections) &&
         Array.isArray(payload.ownedTitles) &&
         (payload.audacity === "safe" || payload.audacity === "balanced" || payload.audacity === "bold") &&
+        (payload.density === undefined || payload.density === "easy" || payload.density === "demanding") &&
+        (payload.pace === undefined || payload.pace === "fast" || payload.pace === "slow") &&
+        (payload.length === undefined || payload.length === "short" || payload.length === "long") &&
         (payload.context === null || typeof payload.context === "string") &&
         typeof payload.count === "number"
       );

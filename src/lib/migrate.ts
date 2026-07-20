@@ -11,6 +11,21 @@ export const migrations: Record<number, (data: unknown) => unknown> = {
     const d = data as Record<string, unknown>;
     return { ...d, threads: d.threads ?? {}, chatCache: d.chatCache ?? {} };
   },
+  /* v2 -> v3 : personnalisation à quatre axes ; les axes nouveaux partent au
+   * neutre, sur les préférences comme sur les lots déjà générés (les défauts
+   * Zod couvrent les lots ; on complète les préférences explicitement). */
+  2: (data) => {
+    if (typeof data !== "object" || data === null || Array.isArray(data)) return data;
+    const d = data as Record<string, unknown>;
+    const prefs =
+      typeof d.prefs === "object" && d.prefs !== null && !Array.isArray(d.prefs)
+        ? (d.prefs as Record<string, unknown>)
+        : {};
+    return {
+      ...d,
+      prefs: { density: "any", pace: "any", length: "any", ...prefs },
+    };
+  },
 };
 
 export class FutureVersionError extends Error {

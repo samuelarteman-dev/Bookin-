@@ -1,10 +1,13 @@
 import { z } from "zod";
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 export type BookStatus = "to_read" | "reading" | "finished";
 export type Verdict = "loved" | "disliked" | "abandoned";
 export type Audacity = "safe" | "balanced" | "bold";
+export type Density = "easy" | "any" | "demanding";
+export type Pace = "fast" | "any" | "slow";
+export type Length = "short" | "any" | "long";
 export type BookOrigin = "manual" | "import" | "recommendation";
 
 export interface OpenLibraryRef {
@@ -50,6 +53,9 @@ export interface RecoBatch {
   kind: "main" | "contextual";
   generatedAt: string;
   audacity: Audacity;
+  density: Density;                 // réglages au moment de la génération,
+  pace: Pace;                       // pour dériver la péremption
+  length: Length;
   context: string | null;           // l'envie du moment, si kind === "contextual"
   profileFingerprint: string | null; // null tant qu'aucun portrait n'existe
   signalSeq: number;                // compteur de signaux à la génération
@@ -64,8 +70,12 @@ export interface Rejection {
   rejectedAt: string;
 }
 
+/** Personnalisation à quatre axes. « any » : l'axe ne pèse pas sur le prompt. */
 export interface Prefs {
   audacity: Audacity;         // défaut : "balanced"
+  density: Density;           // défaut : "any"
+  pace: Pace;                 // défaut : "any"
+  length: Length;             // défaut : "any"
 }
 
 export interface Meta {
@@ -114,6 +124,9 @@ export const THREAD_MAX_MESSAGES = 10;
 const bookStatusSchema = z.enum(["to_read", "reading", "finished"]);
 const verdictSchema = z.enum(["loved", "disliked", "abandoned"]);
 const audacitySchema = z.enum(["safe", "balanced", "bold"]);
+const densitySchema = z.enum(["easy", "any", "demanding"]);
+const paceSchema = z.enum(["fast", "any", "slow"]);
+const lengthSchema = z.enum(["short", "any", "long"]);
 const originSchema = z.enum(["manual", "import", "recommendation"]);
 const recoStatusSchema = z.enum(["active", "archived", "rejected", "added"]);
 
@@ -162,6 +175,9 @@ export const recoBatchSchema: z.ZodType<RecoBatch, z.ZodTypeDef, unknown> = z.ob
   kind: z.enum(["main", "contextual"]),
   generatedAt: z.string(),
   audacity: audacitySchema.default("balanced"),
+  density: densitySchema.default("any"),
+  pace: paceSchema.default("any"),
+  length: lengthSchema.default("any"),
   context: z.string().nullable().default(null),
   profileFingerprint: z.string().nullable().default(null),
   signalSeq: z.number().int().nonnegative().default(0),
@@ -187,6 +203,9 @@ export const rejectsSchema: z.ZodType<Rejection[], z.ZodTypeDef, unknown> = z.ar
 
 export const prefsSchema: z.ZodType<Prefs, z.ZodTypeDef, unknown> = z.object({
   audacity: audacitySchema.default("balanced"),
+  density: densitySchema.default("any"),
+  pace: paceSchema.default("any"),
+  length: lengthSchema.default("any"),
 });
 
 export const metaSchema: z.ZodType<Meta, z.ZodTypeDef, unknown> = z.object({
@@ -222,6 +241,13 @@ export const defaultMeta = (): Meta => ({
 });
 
 export const defaultRecs = (): RecsState => ({ main: null, contextual: null });
+
+export const defaultPrefs = (): Prefs => ({
+  audacity: "balanced",
+  density: "any",
+  pace: "any",
+  length: "any",
+});
 
 /* Export / import JSON (SPEC §3.4). */
 

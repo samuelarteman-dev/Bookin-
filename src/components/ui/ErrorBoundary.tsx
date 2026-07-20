@@ -3,6 +3,7 @@ import type { ExportFile } from "../../lib/schema";
 import {
   cacheSchema,
   defaultMeta,
+  defaultPrefs,
   defaultRecs,
   feedSchema,
   librarySchema,
@@ -46,7 +47,7 @@ function rescueExport(): void {
       recs: readKey(KEYS.recs, recsSchema, defaultRecs),
       feed: readKey(KEYS.feed, feedSchema, () => []),
       rejects: readKey(KEYS.rejects, rejectsSchema, () => []),
-      prefs: readKey(KEYS.prefs, prefsSchema, () => ({ audacity: "balanced" })),
+      prefs: readKey(KEYS.prefs, prefsSchema, defaultPrefs),
       cache: readKey(KEYS.cache, cacheSchema, () => ({})),
       threads: readKey(KEYS.threads, threadsSchema, () => ({})),
       chatCache: readKey(KEYS.chatCache, cacheSchema, () => ({})),

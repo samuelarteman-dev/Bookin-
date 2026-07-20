@@ -3,7 +3,7 @@ import { useActions, useAppState, type FailureCode } from "../../state/store";
 import { isProfileArmed, ratedCount } from "../../lib/selectors";
 import { Ornament } from "../ui/Ornament";
 import { PortraitBlock } from "./PortraitBlock";
-import { AudacityDial } from "./AudacityDial";
+import { PersonalizationPanel } from "./PersonalizationPanel";
 import { StatsBlock } from "./StatsBlock";
 import { RejectsList } from "./RejectsList";
 import { ExportImport } from "./ExportImport";
@@ -58,7 +58,7 @@ export function ProfileScreen() {
         }}
       />
 
-      <AudacityDial />
+      <PersonalizationPanel />
 
       <Ornament variant="rule" className="w-full h-2 text-ink-faint" />
 

@@ -16,7 +16,6 @@ import {
   type ReactNode,
 } from "react";
 import type {
-  Audacity,
   Book,
   BookStatus,
   ChatMessage,
@@ -38,6 +37,7 @@ import type {
 import {
   cacheSchema,
   defaultMeta,
+  defaultPrefs,
   defaultRecs,
   exportDataSchema,
   exportEnvelopeSchema,
@@ -121,7 +121,7 @@ function readDomains(rawMeta: Meta): ExportData {
     recs: readKey(KEYS.recs, recsSchema, defaultRecs),
     feed: readKey(KEYS.feed, feedSchema, () => []),
     rejects: readKey(KEYS.rejects, rejectsSchema, () => []),
-    prefs: readKey(KEYS.prefs, prefsSchema, () => ({ audacity: "balanced" })),
+    prefs: readKey(KEYS.prefs, prefsSchema, defaultPrefs),
     cache: readKey(KEYS.cache, cacheSchema, () => ({})),
     threads: readKey(KEYS.threads, threadsSchema, () => ({})),
     chatCache: readKey(KEYS.chatCache, cacheSchema, () => ({})),
@@ -170,7 +170,7 @@ type ReducerAction =
   | { type: "REMOVE_BOOK"; id: string; signalDelta: number }
   | { type: "RESTORE_BOOK"; book: Book; index: number }
   | { type: "IMPORT_BOOKS"; books: Book[]; signalDelta: number }
-  | { type: "SET_AUDACITY"; audacity: Audacity }
+  | { type: "SET_PREFS"; prefs: Prefs }
   | { type: "SET_MAIN_BATCH"; batch: RecoBatch; at: string }
   | { type: "SET_CONTEXTUAL_BATCH"; batch: RecoBatch }
   | { type: "CLOSE_CONTEXTUAL" }
@@ -262,9 +262,19 @@ function reducer(state: AppState, action: ReducerAction): AppState {
         library: [...action.books, ...state.library],
         meta: bumpSignal(state.meta, action.signalDelta),
       };
-    case "SET_AUDACITY":
-      if (state.prefs.audacity === action.audacity) return state;
-      return { ...state, prefs: { audacity: action.audacity } };
+    case "SET_PREFS": {
+      const p = state.prefs;
+      const n = action.prefs;
+      if (
+        p.audacity === n.audacity &&
+        p.density === n.density &&
+        p.pace === n.pace &&
+        p.length === n.length
+      ) {
+        return state;
+      }
+      return { ...state, prefs: n };
+    }
     case "SET_MAIN_BATCH": {
       const feed = state.recs.main ? capFeed([archiveBatch(state.recs.main), ...state.feed]) : state.feed;
       return {
@@ -412,7 +422,8 @@ interface StoreActions {
   deleteBook(id: string): { book: Book; index: number } | null;
   restoreBook(book: Book, index: number): void;
   importBooks(rows: ImportRowInput[], status: BookStatus): number;
-  setAudacity(a: Audacity): void;
+  setPrefs(patch: Partial<Prefs>): void;
+  resetPrefs(): void;
   generateMain(): Promise<ActionResult>;
   generateContextual(context: string): Promise<ActionResult>;
   closeContextual(): void;
@@ -598,12 +609,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
     const buildRecommendPayload = (context: string | null) => {
       const s = get();
+      const p = s.prefs;
       return {
         profile: s.profile ? s.profile.text : null,
         recentVerdicts: recentVerdictsPayload(s.library),
         rejections: rejectionsPayload(s.rejects),
         ownedTitles: ownedTitlesPayload(s.library),
-        audacity: s.prefs.audacity,
+        audacity: p.audacity,
+        /* Un axe au neutre n'est pas envoyé : on ne pollue pas le contexte. */
+        ...(p.density !== "any" ? { density: p.density } : {}),
+        ...(p.pace !== "any" ? { pace: p.pace } : {}),
+        ...(p.length !== "any" ? { length: p.length } : {}),
         context,
         count: 10,
       };
@@ -701,8 +717,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         return books.length;
       },
 
-      setAudacity(a) {
-        dispatch({ type: "SET_AUDACITY", audacity: a });
+      setPrefs(patch) {
+        dispatch({ type: "SET_PREFS", prefs: { ...get().prefs, ...patch } });
+      },
+
+      resetPrefs() {
+        dispatch({ type: "SET_PREFS", prefs: defaultPrefs() });
       },
 
       async generateMain() {
@@ -721,6 +741,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             kind: "main",
             generatedAt: new Date().toISOString(),
             audacity: current.prefs.audacity,
+            density: current.prefs.density,
+            pace: current.prefs.pace,
+            length: current.prefs.length,
             context: null,
             profileFingerprint: current.profile?.fingerprint ?? null,
             signalSeq: current.meta.signalSeq,
@@ -755,6 +778,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             kind: "contextual",
             generatedAt: new Date().toISOString(),
             audacity: current.prefs.audacity,
+            density: current.prefs.density,
+            pace: current.prefs.pace,
+            length: current.prefs.length,
             context: trimmed,
             profileFingerprint: current.profile?.fingerprint ?? null,
             signalSeq: current.meta.signalSeq,

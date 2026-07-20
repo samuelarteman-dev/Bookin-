@@ -1,6 +1,6 @@
 /** Libellés partagés de l'interface et messages d'erreur normalisés. */
 
-import type { Audacity, BookStatus, RecoStatus, Verdict } from "./schema";
+import type { Audacity, BookStatus, Density, Length, Pace, RecoStatus, Verdict } from "./schema";
 import type { FailureCode } from "../state/store";
 
 export const STATUS_LABELS: Record<BookStatus, string> = {
@@ -19,6 +19,24 @@ export const AUDACITY_LABELS: Record<Audacity, string> = {
   safe: "Valeur sûre",
   balanced: "Équilibré",
   bold: "Sors-moi de ma zone",
+};
+
+export const DENSITY_LABELS: Record<Density, string> = {
+  easy: "Facile à lire",
+  any: "Peu importe",
+  demanding: "Exigeant",
+};
+
+export const PACE_LABELS: Record<Pace, string> = {
+  fast: "Ça avance vite",
+  any: "Peu importe",
+  slow: "Lent et contemplatif",
+};
+
+export const LENGTH_LABELS: Record<Length, string> = {
+  short: "Court, moins de 250 pages",
+  any: "Peu importe",
+  long: "Long, je veux m'installer",
 };
 
 export const RECO_FATE_LABELS: Record<RecoStatus, string> = {

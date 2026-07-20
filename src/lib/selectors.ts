@@ -26,7 +26,7 @@ export function ratedCount(library: Book[]): number {
   return ratedBooks(library).length;
 }
 
-/** Liste principale « à rafraîchir » (SPEC §3.2). */
+/** Liste principale « à rafraîchir » (SPEC §3.2) : signaux, réglages, portrait. */
 export function isMainStale(
   meta: Meta,
   prefs: Prefs,
@@ -35,7 +35,14 @@ export function isMainStale(
 ): boolean {
   if (!main) return false;
   if (meta.signalSeq - main.signalSeq >= STALE_SIGNAL_DELTA) return true;
-  if (prefs.audacity !== main.audacity) return true;
+  if (
+    prefs.audacity !== main.audacity ||
+    prefs.density !== main.density ||
+    prefs.pace !== main.pace ||
+    prefs.length !== main.length
+  ) {
+    return true;
+  }
   if ((profile?.fingerprint ?? null) !== main.profileFingerprint) return true;
   return false;
 }
