@@ -26,7 +26,7 @@ Principes non négociables :
 | Validation | Zod (schémas de données, migrations, import JSON) |
 | Polices | Fontsource : `@fontsource/libre-caslon-text` (400, 400 italic, 700) et `@fontsource/source-sans-3` (400, 600), importées dans `main.tsx` |
 | Hébergement | Netlify. Fonction unique `netlify/functions/claude.mts` en ESM (`import`/`export`, jamais `require`) |
-| SDK serveur | `@anthropic-ai/sdk` dans la fonction, avec `maxRetries: 0` (la politique de retry nous appartient) et timeout par requête à 8 500 ms |
+| SDK serveur | `@anthropic-ai/sdk` dans la fonction, avec `maxRetries: 0` (la politique de retry nous appartient) et timeout par requête à 11 000 ms, sous les 12 s du client. La fonction répond en flux (voir §5) pour échapper au couperet synchrone Netlify |
 | Open Library | Appels directs depuis le navigateur, sans clé |
 
 ### 2.1 Modèles Claude (vérifiés le 19/07/2026 sur la documentation Anthropic)
@@ -271,7 +271,9 @@ Une seule fonction, des **actions typées**. Les prompts système, le choix des 
 Requête : `POST /api/claude` avec `{ "action": string, "payload": object, "retryHint": boolean? }`.
 Réponse : `200 { ok: true, data }` ou `{ ok: false, error: { code, message } }` avec `code` parmi `timeout`, `rate_limited`, `auth`, `upstream`, `bad_json`, `bad_request`, `truncated`.
 
-La fonction : valide `action` et la forme du payload ; construit le prompt ; appelle Anthropic (timeout 8 500 ms, `maxRetries: 0`) ; retire les éventuelles clôtures de code Markdown ; fait `JSON.parse` dans un `try/catch` ; **en cas d'échec, applique une réparation déterministe des caractères de contrôle bruts à l'intérieur des chaînes** (les modèles émettent parfois de vrais sauts de ligne dans une valeur) puis retente le parse ; valide la forme minimale ; renvoie. Si le parse échoue encore : `truncated` quand `stop_reason === "max_tokens"` (réponse coupée), sinon `bad_json`, **sans retenter** (le retry appartient au client, voir 9.1). `retryHint: true` ajoute au prompt une consigne renforcée de JSON strict.
+La fonction : valide `action` et la forme du payload ; appelle Anthropic (timeout 11 000 ms, `maxRetries: 0`) ; retire les éventuelles clôtures de code Markdown ; fait `JSON.parse` dans un `try/catch` ; **en cas d'échec, applique une réparation déterministe des caractères de contrôle bruts à l'intérieur des chaînes** (les modèles émettent parfois de vrais sauts de ligne dans une valeur) puis retente le parse ; valide la forme minimale ; assainit la typographie des textes affichés (les tirets cadratins deviennent des virgules) ; renvoie. Si le parse échoue encore : `truncated` quand `stop_reason === "max_tokens"` (réponse coupée), sinon `bad_json`, **sans retenter** (le retry appartient au client, voir 9.1). `retryHint: true` ajoute au prompt une consigne renforcée de JSON strict.
+
+**Réponse en flux (décision ferme, issue du diagnostic du portrait)** : la fonction ouvre sa réponse immédiatement et émet un espace par seconde (préfixe invisible pour `JSON.parse`), puis le JSON final clôt le flux. Une fonction synchrone Netlify meurt vers 10 s ; en flux, elle tient les 11 s du budget SDK. Mesuré en production : le portrait Sonnet 5 prend 9 à 11 s ; avec l'ancien couperet à 8,5 s, il échouait systématiquement en `timeout` (c'était le bug « L'IA n'a pas répondu »).
 
 Mapping des erreurs Anthropic : 401/403 vers `auth` ; 429 vers `rate_limited` ; 5xx et 529 vers `upstream` ; dépassement du timeout vers `timeout`.
 
@@ -440,7 +442,7 @@ Open Library a le dernier mot sur l'existence, le `workKey` et la couverture. L'
 |---|---|
 | `bad_json` (JSON malformé après réparation) | **Une seule** re-tentative automatique immédiate avec `retryHint: true`. Nouvel échec : « L'IA a répondu dans un format illisible, deux fois de suite. Réessaie. » |
 | `truncated` (réponse coupée par `max_tokens`) | Pas de retry automatique. « L'IA a écrit trop long et sa réponse a été coupée en route. Réessaie. » |
-| `timeout` (12 s client ou 8,5 s fonction) | Pas de retry automatique. « L'IA a dépassé le délai. Une longue bibliothèque peut la ralentir. Réessaie. » |
+| `timeout` (12 s client ou 11 s fonction) | Pas de retry automatique. « L'IA a dépassé le délai. Une longue bibliothèque peut la ralentir. Réessaie. » |
 | `upstream` (5xx, 529, réponse illisible) | Pas de retry automatique. « Le serveur de l'IA ne répond pas correctement. Réessaie dans un instant. » |
 | `rate_limited` (429) | « L'IA sature. Souffle une minute, elle aussi. » **Boutons IA gelés 60 secondes** avec compte à rebours visible |
 | `auth` (401, 403) | « La clé API ne répond plus. Vérifie la configuration côté Netlify. » Sans bouton réessayer |

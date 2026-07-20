@@ -28,19 +28,19 @@ App web personnelle de recommandation et de suivi de lecture (ex-Margin, renomm�
 
 - Explications, parsing d'import et conversation (`chat`) : `claude-haiku-4-5`. Sur `explain` et `chat`, `temperature: 1.0` explicite (c'est le plafond de l'API et sa valeur par défaut : la variabilité vient des leviers structurels, pas de ce réglage).
 - Recommandations et portrait : `claude-sonnet-5`, avec `thinking: { type: "disabled" }` explicite (sinon la réflexion adaptative s'active et le budget de 10 s saute) et sans jamais passer `temperature` (rejeté par ce modèle). Repli documenté : `claude-sonnet-4-6`.
-- SDK `@anthropic-ai/sdk` côté fonction avec `maxRetries: 0` et timeout 8 500 ms : la politique de retry appartient au client.
+- SDK `@anthropic-ai/sdk` côté fonction avec `maxRetries: 0` et timeout 11 000 ms : la politique de retry appartient au client.
 - Le portrait est borné pour tenir le délai : verdicts plafonnés aux 120 plus récents côté client, deux paragraphes de 80 à 120 mots exigés par le prompt.
 
 ## Discipline des appels IA
 
-- Tout appel renvoie du JSON strict, jamais de prose. Le prompt système l'exige sans préambule ni balises Markdown et impose l'échappement `\n` dans les chaînes ; la fonction retire les clôtures de code éventuelles, tente `JSON.parse`, et en cas d'échec applique une réparation déterministe des caractères de contrôle bruts dans les chaînes avant de retenter. `stop_reason === "max_tokens"` avec JSON cassé donne le code `truncated`, pas `bad_json`.
+- Tout appel renvoie du JSON strict, jamais de prose. Le prompt système l'exige sans préambule ni balises Markdown et impose l'échappement `\n` dans les chaînes ; la fonction retire les clôtures de code éventuelles, tente `JSON.parse`, et en cas d'échec applique une réparation déterministe des caractères de contrôle bruts dans les chaînes avant de retenter. `stop_reason === "max_tokens"` avec JSON cassé donne le code `truncated`, pas `bad_json`. Les tirets cadratins que le modèle glisse malgré l'interdit deviennent des virgules dans tout texte affiché.
 - Réponses d'erreur normalisées : `{ ok: false, error: { code } }` avec `timeout`, `rate_limited`, `auth`, `upstream`, `bad_json`, `bad_request`, `truncated`. Côté client s'ajoutent `offline`, `lean`, `ol_unreachable`, `guard` (silencieux) et `not_enough_rated`. Chaque code a son message dédié dans `src/lib/labels.ts` : jamais deux cas distincts sous le même message flou.
 - Retry : un seul, automatique, côté client, uniquement sur `bad_json` (avec `retryHint: true`). Tout le reste passe par un bouton « Réessayer ». Sur 429, gèle les boutons IA 60 secondes avec compte à rebours. Jamais plus d'un retry automatique par action.
 - Anti-rafale : aucun appel IA sans action explicite. Verrou single-flight par action. Trente secondes minimum entre deux générations de la liste principale. La péremption s'affiche par badge, elle ne déclenche rien.
 - Cache localStorage systématique : explications (clé `workKey|empreinte-du-portrait`) et réponses de conversation (clé `workKey|fnv1a(question normalisée)`). Une sortie déjà générée ne se régénère jamais pour la même clé.
 - Anti-répétition des explications : les trois dernières notes partent dans le payload comme contre-exemples et l'angle d'attaque tourne (`kinship`, `contrast`, `text`, `reader`).
 - Conversation : contexte minimal (livre, note de marge, portrait, historique du fil), jamais la bibliothèque entière. Plafond de dix messages par fil, appliqué côté client ET refusé côté fonction.
-- Timeouts : 12 s côté client (`AbortController`), 8,5 s côté fonction. Les Netlify Functions meurent vers 10 s : dimensionne `max_tokens` en conséquence (voir `SPEC.md` §5).
+- Timeouts : 12 s côté client (`AbortController`), 11 s côté fonction. **La fonction répond en flux** : un espace part immédiatement puis chaque seconde (préfixe invisible pour `JSON.parse`), le JSON final clôt le flux. C'est ce qui la soustrait au couperet synchrone de Netlify (~10 s) pendant que le modèle écrit : le portrait Sonnet prend 9 à 11 s en réel. Ne reviens jamais à une réponse non flux sans re-mesurer.
 - Le portrait ne se régénère automatiquement qu'à l'ouverture de l'écran Profil, jamais en tâche de fond.
 
 ## Données

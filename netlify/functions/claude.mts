@@ -496,10 +496,8 @@ async function runAction(
     timeout: FUNCTION_TIMEOUT_MS,
   });
 
-  /* LOG TEMPORAIRE DIAGNOSTIC (chantier 1) — à retirer après. */
-  const diagPayloadBytes = JSON.stringify(payload).length;
-  console.log(`[diag] action=${action} payloadBytes=${diagPayloadBytes} retryHint=${retryHint}`);
-  const diagT0 = Date.now();
+  /* Journal sobre : une ligne par appel, assez pour diagnostiquer sans bruit. */
+  const t0 = Date.now();
 
   let raw: string;
   let stopReason: string | null = null;
@@ -518,16 +516,11 @@ async function runAction(
       .join("");
     stopReason = message.stop_reason ?? null;
     console.log(
-      `[diag] action=${action} elapsedMs=${Date.now() - diagT0} stop=${stopReason} ` +
-        `inTok=${message.usage?.input_tokens} outTok=${message.usage?.output_tokens} rawLen=${raw.length}`,
+      `claude ${action}: ${Date.now() - t0} ms, stop=${stopReason}, sortie=${message.usage?.output_tokens} tokens`,
     );
-    console.log(`[diag] rawStart=${JSON.stringify(raw.slice(0, 160))}`);
-    console.log(`[diag] rawEnd=${JSON.stringify(raw.slice(-160))}`);
   } catch (e) {
-    console.log(
-      `[diag] action=${action} elapsedMs=${Date.now() - diagT0} errorClass=${
-        (e as Error)?.constructor?.name
-      } status=${(e as { status?: number })?.status} msg=${(e as Error)?.message?.slice(0, 200)}`,
+    console.warn(
+      `claude ${action}: échec après ${Date.now() - t0} ms (${(e as Error)?.constructor?.name}, statut ${(e as { status?: number })?.status ?? "n/a"})`,
     );
     if (e instanceof Anthropic.APIConnectionTimeoutError) {
       return {
@@ -555,11 +548,9 @@ async function runAction(
   } catch {
     try {
       parsed = JSON.parse(repairJsonControlChars(cleaned));
-      console.log(`[diag] action=${action} JSON réparé (caractères de contrôle bruts).`);
-    } catch (e) {
-      console.log(
-        `[diag] action=${action} JSON.parse a échoué : ${(e as Error).message?.slice(0, 200)} stop=${stopReason}`,
-      );
+      console.warn(`claude ${action}: JSON réparé (caractères de contrôle bruts).`);
+    } catch {
+      console.warn(`claude ${action}: JSON inexploitable, stop=${stopReason}.`);
       if (stopReason === "max_tokens") {
         return {
           ok: false,
