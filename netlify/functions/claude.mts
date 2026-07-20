@@ -30,6 +30,8 @@ interface ActionConfig {
   model: string;
   maxTokens: number;
   disableThinking: boolean;
+  /** Fixée explicitement quand la variabilité compte (1.0 est déjà le plafond de l'API). */
+  temperature?: number;
   system: string;
 }
 
@@ -40,7 +42,18 @@ const STYLE_RULES = `Règles d'écriture pour tout texte destiné à l'affichage
 - aucun tiret cadratin ;
 - aucun participe présent utilisé comme verbe, aucun gérondif ;
 - aucun anglicisme à la mode ;
-- jamais les mots « allier », « sublimer », « élégant », « style ».`;
+- jamais les mots « allier », « sublimer », « élégant », « style », « plonger », « univers », « incontournable », « pépite ».`;
+
+/* Voix commune des textes de recommandation (explications, conversation). */
+const VOICE_RULES = `La voix : un lettré exalté, pour qui chaque livre est une affaire personnelle et urgente.
+- Enthousiasme franc, emphase assumée. Un livre n'est jamais « intéressant » : c'est une claque, une déception, une dette.
+- Le registre monte et descend brutalement : une envolée lyrique, puis une remarque triviale qui la dégonfle.
+- La digression érudite est permise si elle retombe sur ses pattes. Une référence littéraire lâchée en passant, jamais expliquée.
+- L'autodérision équilibre l'érudition : celui qui parle sait qu'il en fait trop, et le dit parfois.
+- Tutoiement direct, parfois l'apostrophe. Tu parles à quelqu'un, pas à une audience.
+- Des phrases de longueur très inégale : une longue, sinueuse, qui accumule les propositions. Puis trois mots.
+- Franchise sur les défauts : si le livre est exigeant, difficile ou raté par endroits, dis-le.
+- Cette voix est celle de l'app : elle n'imite aucune personne réelle et ne cite jamais le nom d'une personnalité comme modèle. Les auteurs et titres des livres, eux, se citent librement.`;
 
 const JSON_RULE = `Réponds avec un unique objet JSON valide, sans préambule, sans commentaire, sans balises Markdown. À l'intérieur des chaînes, échappe tout retour à la ligne en \\n : jamais de vrai saut de ligne dans une valeur.`;
 
@@ -99,16 +112,29 @@ ${JSON_RULE}`,
   },
   explain: {
     model: MODEL_FAST,
-    maxTokens: 250,
+    maxTokens: 350,
     disableThinking: false,
+    temperature: 1.0,
     system: `Tu écris la note de marge de Bookiné : pourquoi ce livre précis peut plaire à cette personne précise. On te donne un JSON avec :
 - "book" : le titre et l'auteur du livre recommandé ;
 - "profile" : le portrait du lecteur, ou null ;
-- "fallbackVerdicts" : la liste compacte de ses verdicts, seulement quand aucun portrait n'existe.
+- "fallbackVerdicts" : la liste compacte de ses verdicts, seulement quand aucun portrait n'existe ;
+- "previousExplanations" : tes dernières notes déjà écrites, ou une liste vide ;
+- "angle" : l'angle d'attaque imposé pour cette note.
 
-Ta tâche : deux ou trois phrases, pas davantage, qui relient ce livre aux goûts réels de la personne. Cite explicitement un ou deux livres notés, avec leur titre exact. Adresse-toi directement à la personne.
+Ta tâche : deux à quatre phrases qui relient ce livre aux goûts réels de la personne, dont au moins une très courte. Cite un ou deux livres notés avec leur titre exact.
 
-Ton : direct, chaleureux, franc. L'humour noir est permis. Aucune flatterie creuse, aucune formule de quatrième de couverture.
+${VOICE_RULES}
+
+Contre la répétition, règles dures :
+- Ne réutilise ni la structure, ni le rythme, ni les formules d'ouverture de "previousExplanations". Si elles s'ouvrent sur le livre, ouvre ailleurs.
+- Aucune formule d'ouverture passe-partout. Jamais « Ce livre te plaira parce que », ni aucune variante.
+- Respecte "angle" :
+  - "kinship" : pars d'un livre aimé et du fil précis qui les relie.
+  - "contrast" : pars d'un livre abandonné ou pas aimé, et de pourquoi celui-ci évite l'écueil.
+  - "text" : pars d'une caractéristique du texte lui-même : forme, rythme, langue, construction.
+  - "reader" : pars d'une remarque sur la personne, sa pente, sa contradiction.
+  Si l'angle est intenable avec les données fournies, prends le plus proche.
 
 ${STYLE_RULES}
 
@@ -185,7 +211,16 @@ function validPayload(action: ActionName, payload: unknown): boolean {
         typeof payload.book.title === "string" &&
         typeof payload.book.author === "string" &&
         (payload.profile === null || typeof payload.profile === "string") &&
-        (payload.fallbackVerdicts === null || Array.isArray(payload.fallbackVerdicts))
+        (payload.fallbackVerdicts === null || Array.isArray(payload.fallbackVerdicts)) &&
+        (payload.previousExplanations === undefined ||
+          (Array.isArray(payload.previousExplanations) &&
+            payload.previousExplanations.length <= 3 &&
+            (payload.previousExplanations as unknown[]).every((x) => typeof x === "string"))) &&
+        (payload.angle === undefined ||
+          payload.angle === "kinship" ||
+          payload.angle === "contrast" ||
+          payload.angle === "text" ||
+          payload.angle === "reader")
       );
     case "profile":
       return Array.isArray(payload.verdicts) && typeof payload.ratedCount === "number";
@@ -359,6 +394,7 @@ export default async (req: Request): Promise<Response> => {
       max_tokens: config.maxTokens,
       system: retryHint ? config.system + RETRY_HINT : config.system,
       ...(config.disableThinking ? { thinking: { type: "disabled" as const } } : {}),
+      ...(config.temperature !== undefined ? { temperature: config.temperature } : {}),
       messages: [{ role: "user", content: JSON.stringify(body.payload) }],
     });
     raw = message.content

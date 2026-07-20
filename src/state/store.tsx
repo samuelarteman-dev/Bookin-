@@ -733,10 +733,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         if (!aiAllowed() || s.aiBusy.explain) return { ok: false, code: "guard" };
         setBusy("explain", true);
         try {
+          /* Anti-répétition (SPEC §5.3) : les trois dernières notes servent de
+           * contre-exemples, et l'angle d'attaque tourne à chaque note. */
+          const previousExplanations = Object.values(s.cache)
+            .sort((a, b) => b.lastUsedAt.localeCompare(a.lastUsedAt))
+            .slice(0, 3)
+            .map((e) => e.text);
+          const angles = ["kinship", "contrast", "text", "reader"] as const;
           const payload = {
             book: { title: reco.title, author: reco.author },
             profile: s.profile ? s.profile.text : null,
             fallbackVerdicts: s.profile ? null : recentVerdictsPayload(s.library),
+            previousExplanations,
+            angle: angles[Object.keys(s.cache).length % angles.length],
           };
           const data = await callClaude<ExplainResult>("explain", payload);
           noteOnline(true);
