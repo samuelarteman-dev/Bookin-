@@ -12,3 +12,6 @@ dist/
 # Divers
 *.tsbuildinfo
 .DS_Store
+
+# Netlify dev (Edge Functions)
+deno.lock

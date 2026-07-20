@@ -73,6 +73,7 @@ import {
 import { OLError, resolveMany, type MatchInput } from "../lib/openLibrary";
 import {
   allVerdictsPayload,
+  canGenerateProfile,
   explanationCacheKey,
   isProfileArmed,
   mainCooldownRemaining,
@@ -294,7 +295,12 @@ function reducer(state: AppState, action: ReducerAction): AppState {
 
 /* --------------------------- résultats ------------------------------ */
 
-export type FailureCode = ClaudeErrorCode | "lean" | "ol_unreachable" | "guard";
+export type FailureCode =
+  | ClaudeErrorCode
+  | "lean"
+  | "ol_unreachable"
+  | "guard"
+  | "not_enough_rated";
 
 export type ActionResult = { ok: true } | { ok: false; code: FailureCode };
 export type ExplainOutcome = { ok: true; text: string } | { ok: false; code: FailureCode };
@@ -706,7 +712,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const s = get();
         const rated = ratedCount(s.library);
         if (!aiAllowed() || s.aiBusy.profile) return { ok: false, code: "guard" };
-        if (kind === "manual" && rated < 6) return { ok: false, code: "guard" };
+        if (kind === "manual" && !canGenerateProfile(rated)) {
+          return { ok: false, code: "not_enough_rated" };
+        }
         if (kind === "auto") {
           if (!isProfileArmed(s.profile, rated)) return { ok: false, code: "guard" };
           if (s.meta.profileAutoTriedAtCount === rated) return { ok: false, code: "guard" };

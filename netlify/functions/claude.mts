@@ -17,7 +17,14 @@ const FUNCTION_TIMEOUT_MS = 8500;
 
 type ActionName = "parse_import" | "recommend" | "explain" | "profile";
 
-type ErrorCode = "timeout" | "rate_limited" | "auth" | "upstream" | "bad_json" | "bad_request";
+type ErrorCode =
+  | "timeout"
+  | "rate_limited"
+  | "auth"
+  | "upstream"
+  | "bad_json"
+  | "bad_request"
+  | "truncated";
 
 interface ActionConfig {
   model: string;
@@ -35,7 +42,7 @@ const STYLE_RULES = `Règles d'écriture pour tout texte destiné à l'affichage
 - aucun anglicisme à la mode ;
 - jamais les mots « allier », « sublimer », « élégant », « style ».`;
 
-const JSON_RULE = `Réponds avec un unique objet JSON valide, sans préambule, sans commentaire, sans balises Markdown.`;
+const JSON_RULE = `Réponds avec un unique objet JSON valide, sans préambule, sans commentaire, sans balises Markdown. À l'intérieur des chaînes, échappe tout retour à la ligne en \\n : jamais de vrai saut de ligne dans une valeur.`;
 
 const CONFIGS: Record<ActionName, ActionConfig> = {
   parse_import: {
@@ -118,11 +125,14 @@ ${JSON_RULE}`,
 
 Ta tâche : exactement deux paragraphes, séparés par une ligne vide, qui décrivent cette personne en tant que lectrice ou lecteur. Nomme ce qu'elle recherche, ce qu'elle fuit, ses tensions et ses évolutions, preuves à l'appui : cite des titres de sa liste. Adresse-toi directement à elle.
 
+Contrainte de longueur stricte : chaque paragraphe fait entre 80 et 120 mots. Dense, pas bavard. Rien au-delà.
+
 Ton : direct, chaleureux, franc. Zéro flatterie, zéro généralité qui conviendrait à n'importe qui. L'humour noir est permis.
 
 ${STYLE_RULES}
 
 Format de sortie exact : {"profile":"premier paragraphe\\n\\nsecond paragraphe"}
+Les deux paragraphes vivent dans une seule chaîne JSON : la séparation s'écrit \\n\\n, jamais un vrai saut de ligne.
 ${JSON_RULE}`,
   },
 };
@@ -191,6 +201,51 @@ function stripCodeFences(text: string): string {
     if (out.endsWith("```")) out = out.slice(0, -3);
   }
   return out.trim();
+}
+
+/**
+ * Échappe les caractères de contrôle bruts à l'intérieur des chaînes JSON.
+ * Les modèles écrivent parfois de vrais retours à la ligne dans une valeur
+ * (« "profile":"para1␤␤para2" ») : JSON.parse refuse alors une réponse par
+ * ailleurs bonne. Réparation déterministe, appliquée seulement si le parse
+ * strict a échoué.
+ */
+function repairJsonControlChars(text: string): string {
+  let out = "";
+  let inString = false;
+  let escaped = false;
+  for (const ch of text) {
+    if (inString) {
+      if (escaped) {
+        out += ch;
+        escaped = false;
+        continue;
+      }
+      if (ch === "\\") {
+        out += ch;
+        escaped = true;
+        continue;
+      }
+      if (ch === '"') {
+        inString = false;
+        out += ch;
+        continue;
+      }
+      const code = ch.charCodeAt(0);
+      if (code < 0x20) {
+        if (ch === "\n") out += "\\n";
+        else if (ch === "\r") out += "\\r";
+        else if (ch === "\t") out += "\\t";
+        else out += "\\u" + code.toString(16).padStart(4, "0");
+        continue;
+      }
+      out += ch;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    out += ch;
+  }
+  return out;
 }
 
 /** Valide la forme minimale et renvoie la donnée nettoyée, ou null si inexploitable. */
@@ -291,7 +346,13 @@ export default async (req: Request): Promise<Response> => {
     timeout: FUNCTION_TIMEOUT_MS,
   });
 
+  /* LOG TEMPORAIRE DIAGNOSTIC (chantier 1) — à retirer après. */
+  const diagPayloadBytes = JSON.stringify(body.payload).length;
+  console.log(`[diag] action=${action} payloadBytes=${diagPayloadBytes} retryHint=${retryHint}`);
+  const diagT0 = Date.now();
+
   let raw: string;
+  let stopReason: string | null = null;
   try {
     const message = await client.messages.create({
       model: config.model,
@@ -304,7 +365,19 @@ export default async (req: Request): Promise<Response> => {
       .filter((block): block is Anthropic.TextBlock => block.type === "text")
       .map((block) => block.text)
       .join("");
+    stopReason = message.stop_reason ?? null;
+    console.log(
+      `[diag] action=${action} elapsedMs=${Date.now() - diagT0} stop=${stopReason} ` +
+        `inTok=${message.usage?.input_tokens} outTok=${message.usage?.output_tokens} rawLen=${raw.length}`,
+    );
+    console.log(`[diag] rawStart=${JSON.stringify(raw.slice(0, 160))}`);
+    console.log(`[diag] rawEnd=${JSON.stringify(raw.slice(-160))}`);
   } catch (e) {
+    console.log(
+      `[diag] action=${action} elapsedMs=${Date.now() - diagT0} errorClass=${
+        (e as Error)?.constructor?.name
+      } status=${(e as { status?: number })?.status} msg=${(e as Error)?.message?.slice(0, 200)}`,
+    );
     if (e instanceof Anthropic.APIConnectionTimeoutError) {
       return jsonResponse(200, {
         ok: false,
@@ -331,13 +404,31 @@ export default async (req: Request): Promise<Response> => {
    * invalide, réponse bad_json SANS nouvelle tentative : le retry appartient
    * au client (SPEC §9.1). */
   let parsed: unknown;
+  const cleaned = stripCodeFences(raw);
   try {
-    parsed = JSON.parse(stripCodeFences(raw));
+    parsed = JSON.parse(cleaned);
   } catch {
-    return jsonResponse(200, {
-      ok: false,
-      error: { code: "bad_json", message: "Le modèle n'a pas renvoyé un JSON exploitable." },
-    });
+    try {
+      parsed = JSON.parse(repairJsonControlChars(cleaned));
+      console.log(`[diag] action=${action} JSON réparé (caractères de contrôle bruts).`);
+    } catch (e) {
+      console.log(
+        `[diag] action=${action} JSON.parse a échoué : ${(e as Error).message?.slice(0, 200)} stop=${stopReason}`,
+      );
+      if (stopReason === "max_tokens") {
+        return jsonResponse(200, {
+          ok: false,
+          error: {
+            code: "truncated",
+            message: "Réponse coupée par la limite de longueur avant la fin du JSON.",
+          },
+        });
+      }
+      return jsonResponse(200, {
+        ok: false,
+        error: { code: "bad_json", message: "Le modèle n'a pas renvoyé un JSON exploitable." },
+      });
+    }
   }
   const shaped = shapeResult(action, parsed);
   if (shaped === null) {

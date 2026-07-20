@@ -144,9 +144,13 @@ export function recentVerdictsPayload(library: Book[], limit = 25): VerdictPaylo
     });
 }
 
-/** Tous les verdicts pour le portrait, plafonnés aux 200 plus récents. */
+/**
+ * Les verdicts pour le portrait, plafonnés aux 120 plus récents.
+ * Plafond resserré (200 avant) : la fonction Netlify meurt vers 10 s, un
+ * contexte plus court laisse le temps à Sonnet d'écrire les deux paragraphes.
+ */
 export function allVerdictsPayload(library: Book[]): VerdictPayloadItem[] {
-  return recentVerdictsPayload(library, 200);
+  return recentVerdictsPayload(library, 120);
 }
 
 export interface RejectionPayloadItem {

@@ -13,7 +13,8 @@ export type ClaudeErrorCode =
   | "auth"
   | "upstream"
   | "bad_json"
-  | "bad_request";
+  | "bad_request"
+  | "truncated";
 
 export class ClaudeError extends Error {
   code: ClaudeErrorCode;
@@ -50,6 +51,7 @@ const KNOWN_CODES: ClaudeErrorCode[] = [
   "upstream",
   "bad_json",
   "bad_request",
+  "truncated",
 ];
 
 const inflight = new Set<ClaudeAction>();

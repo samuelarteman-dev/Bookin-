@@ -51,10 +51,30 @@ export interface FailureDisplay {
 export function failureDisplay(code: FailureCode): FailureDisplay | null {
   switch (code) {
     case "timeout":
+      return {
+        message: "L'IA a dépassé le délai. Une longue bibliothèque peut la ralentir. Réessaie.",
+        retryable: true,
+      };
     case "upstream":
-      return { message: "L'IA n'a pas répondu. Ce n'est pas toi, c'est elle. Réessaie.", retryable: true };
+      return {
+        message: "Le serveur de l'IA ne répond pas correctement. Réessaie dans un instant.",
+        retryable: true,
+      };
+    case "truncated":
+      return {
+        message: "L'IA a écrit trop long et sa réponse a été coupée en route. Réessaie.",
+        retryable: true,
+      };
+    case "not_enough_rated":
+      return {
+        message: "Pas de portrait sans matière : note au moins 6 livres d'abord.",
+        retryable: false,
+      };
     case "bad_json":
-      return { message: "L'IA a répondu de travers, deux fois. Réessaie.", retryable: true };
+      return {
+        message: "L'IA a répondu dans un format illisible, deux fois de suite. Réessaie.",
+        retryable: true,
+      };
     case "lean":
       return {
         message: "Génération maigre : peu de titres ont passé la vérification. Réessaie.",
