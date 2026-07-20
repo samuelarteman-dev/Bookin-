@@ -3,7 +3,7 @@ import type { Recommendation } from "../../lib/schema";
 import { failureDisplay } from "../../lib/labels";
 import { useActions, useAppState, useNow, type FailureCode } from "../../state/store";
 import { Cover } from "../ui/Cover";
-import { Spinner } from "../ui/Spinner";
+import { ExplanationSkeleton } from "../ui/Skeleton";
 import { ErrorNotice } from "../ui/ErrorNotice";
 import { Badge } from "../library/BookCard";
 
@@ -61,7 +61,7 @@ export function RecoCard({ kind, reco }: RecoCardProps) {
 
   return (
     <li className="m-0">
-      <article className="border border-ink bg-paper">
+      <article className="card card-interactive overflow-hidden">
         <button
           type="button"
           aria-expanded={expanded}
@@ -84,7 +84,9 @@ export function RecoCard({ kind, reco }: RecoCardProps) {
 
         {expanded ? (
           <div id={contentId} className="px-3 pb-3 flex flex-col gap-3 border-t border-ink-faint pt-3">
-            {exp.status === "loading" ? <Spinner label="L'IA écrit sa note de marge." /> : null}
+            {exp.status === "loading" ? (
+              <ExplanationSkeleton label="L'IA écrit sa note de marge." />
+            ) : null}
 
             {exp.status === "done" ? (
               <p className="m-0 prose-measure text-[0.95rem]">{exp.text}</p>

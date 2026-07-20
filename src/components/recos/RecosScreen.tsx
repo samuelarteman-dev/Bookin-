@@ -3,7 +3,7 @@ import { useActions, useAppState, useNow, type FailureCode } from "../../state/s
 import { isMainStale, mainCooldownRemaining } from "../../lib/selectors";
 import { failureDisplay, formatDate, AUDACITY_LABELS } from "../../lib/labels";
 import { Ornament } from "../ui/Ornament";
-import { Spinner } from "../ui/Spinner";
+import { RecoListSkeleton } from "../ui/Skeleton";
 import { ErrorNotice } from "../ui/ErrorNotice";
 import { RecoCard } from "./RecoCard";
 import { ContextualForm } from "./ContextualForm";
@@ -57,8 +57,8 @@ export function RecosScreen() {
         : null;
 
   return (
-    <div className="flex flex-col gap-5">
-      <header className="pt-6 text-center flex flex-col items-center gap-1.5">
+    <div className="flex flex-col gap-4">
+      <header className="pt-4 text-center flex flex-col items-center gap-1">
         <p className="overline m-0">Bookiné</p>
         <h1 className="font-serif text-3xl m-0">Recommandations</h1>
         <Ornament variant="arc" className="w-60 h-7 text-ink" />
@@ -76,7 +76,7 @@ export function RecosScreen() {
             type="button"
             aria-pressed={tab === key}
             onClick={() => setTab(key)}
-            className={`min-h-[44px] px-4 border text-sm font-semibold ${
+            className={`min-h-[44px] px-4 border rounded-full text-sm font-semibold transition-colors duration-150 ${
               tab === key
                 ? "border-ink bg-ink text-paper"
                 : "border-ink-faint text-ink-soft hover:bg-gold-pale"
@@ -88,9 +88,9 @@ export function RecosScreen() {
       </div>
 
       {tab === "feed" ? (
-        <FeedView />
+        <FeedView onGoToday={() => setTab("today")} />
       ) : (
-        <div className="flex flex-col gap-5">
+        <div className="flex flex-col gap-4">
           <section aria-label="Liste principale" className="flex flex-col gap-3">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div className="flex items-center gap-2 flex-wrap">
@@ -101,16 +101,18 @@ export function RecosScreen() {
                   </span>
                 ) : null}
               </div>
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={generateDisabled}
-                onClick={() => {
-                  void generate();
-                }}
-              >
-                {recs.main ? "Régénérer" : "Générer la liste"}
-              </button>
+              {recs.main ? (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={generateDisabled}
+                  onClick={() => {
+                    void generate();
+                  }}
+                >
+                  Régénérer
+                </button>
+              ) : null}
             </div>
 
             {recs.main ? (
@@ -125,7 +127,9 @@ export function RecosScreen() {
               </p>
             ) : null}
 
-            {busy ? <Spinner label="Génération et vérification Open Library." /> : null}
+            {busy ? (
+              <RecoListSkeleton count={3} label="Génération et vérification Open Library." />
+            ) : null}
 
             {mainError
               ? (() => {
@@ -147,10 +151,23 @@ export function RecosScreen() {
               : null}
 
             {!recs.main && !busy ? (
-              <p className="m-0 prose-measure text-[0.95rem]">
-                Aucune liste pour l'instant. Note quelques livres, choisis ton audace dans le
-                Profil, puis lance la première génération.
-              </p>
+              <div className="text-center flex flex-col items-center gap-3 py-6">
+                <Ornament variant="fleuron" className="w-24 h-4 text-ink-faint" />
+                <p className="m-0 prose-measure text-[0.95rem]">
+                  Aucune liste pour l'instant. Note quelques livres, puis lance la première
+                  génération : l'IA propose, Open Library vérifie.
+                </p>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={generateDisabled}
+                  onClick={() => {
+                    void generate();
+                  }}
+                >
+                  Générer ma première liste
+                </button>
+              </div>
             ) : null}
 
             {recs.main && mainItems.length === 0 && !busy ? (

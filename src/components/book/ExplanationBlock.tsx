@@ -21,7 +21,7 @@ export function ExplanationBlock({ workKey }: ExplanationBlockProps) {
   if (!entry) return null;
 
   return (
-    <section aria-label="Note de marge" className="flex flex-col gap-2 border border-ink-faint p-4">
+    <section aria-label="Note de marge" className="card flex flex-col gap-2 p-4">
       <h2 className="overline m-0">La note de marge de l'IA</h2>
       <p className="m-0 prose-measure text-[0.95rem]">{entry.text}</p>
       <Ornament variant="fleuron" className="w-24 h-4 text-ink-faint" />

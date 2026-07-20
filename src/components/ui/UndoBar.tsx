@@ -12,7 +12,7 @@ export function UndoBar({ message, actionLabel, onAction }: UndoBarProps) {
   return (
     <div
       role="status"
-      className="fixed bottom-[64px] left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 bg-ink text-paper pl-4 pr-1 py-1 max-w-[calc(100vw-1.5rem)]"
+      className="fixed bottom-[68px] left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 bg-ink text-paper rounded-card shadow-card-hover pl-4 pr-1 py-1 max-w-[calc(100vw-1.5rem)]"
     >
       <span className="text-sm truncate">{message}</span>
       <button

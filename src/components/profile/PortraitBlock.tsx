@@ -2,7 +2,7 @@ import { useAppState, useNow, type FailureCode } from "../../state/store";
 import { canGenerateProfile, ratedCount } from "../../lib/selectors";
 import { failureDisplay, formatDate } from "../../lib/labels";
 import { Ornament } from "../ui/Ornament";
-import { Spinner } from "../ui/Spinner";
+import { PortraitSkeleton } from "../ui/Skeleton";
 import { ErrorNotice } from "../ui/ErrorNotice";
 
 interface PortraitBlockProps {
@@ -44,7 +44,7 @@ export function PortraitBlock({ loading, error, onGenerate }: PortraitBlockProps
         </p>
       )}
 
-      {loading ? <Spinner label="L'IA écrit ton portrait." /> : null}
+      {loading ? <PortraitSkeleton label="L'IA écrit ton portrait." /> : null}
 
       {error
         ? (() => {

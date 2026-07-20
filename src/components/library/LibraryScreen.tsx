@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useActions, useAppState } from "../../state/store";
+import { norm } from "../../lib/normalize";
 import type { Book } from "../../lib/schema";
 import { Ornament } from "../ui/Ornament";
 import { UndoBar } from "../ui/UndoBar";
@@ -26,6 +27,7 @@ export function LibraryScreen() {
   const [importedNote, setImportedNote] = useState<string | null>(null);
   const [toDelete, setToDelete] = useState<Book | null>(null);
   const [pendingUndo, setPendingUndo] = useState<{ book: Book; index: number } | null>(null);
+  const [query, setQuery] = useState("");
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(
@@ -52,11 +54,20 @@ export function LibraryScreen() {
     setPendingUndo(null);
   };
 
+  const showSearch = library.length > 20;
+  const q = norm(query.trim());
   const filtered = library.filter((b) => {
     if (status !== "all" && b.status !== status) return false;
     if (verdict !== "all" && b.verdict !== verdict) return false;
+    if (showSearch && q && !norm(`${b.title} ${b.author}`).includes(q)) return false;
     return true;
   });
+
+  const resetFilters = () => {
+    setStatus("all");
+    setVerdict("all");
+    setQuery("");
+  };
 
   if (view === "import") {
     return (
@@ -92,8 +103,8 @@ export function LibraryScreen() {
   }
 
   return (
-    <div className="flex flex-col gap-5">
-      <header className="pt-6 text-center flex flex-col items-center gap-1.5">
+    <div className="flex flex-col gap-4">
+      <header className="pt-4 text-center flex flex-col items-center gap-1">
         <p className="overline m-0">Bookiné</p>
         <h1 className="font-serif text-3xl m-0">Bibliothèque</h1>
         <Ornament variant="arc" className="w-60 h-7 text-ink" />
@@ -122,22 +133,43 @@ export function LibraryScreen() {
       ) : null}
 
       {library.length > 0 ? (
-        <Filters status={status} verdict={verdict} onStatus={setStatus} onVerdict={setVerdict} />
+        <div className="flex flex-col gap-2">
+          {showSearch ? (
+            <input
+              type="search"
+              className="field"
+              aria-label="Chercher dans ta bibliothèque"
+              placeholder="Un titre, un auteur…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          ) : null}
+          <Filters status={status} verdict={verdict} onStatus={setStatus} onVerdict={setVerdict} />
+        </div>
       ) : null}
 
       {library.length === 0 ? (
-        <div className="text-center flex flex-col items-center gap-3 py-10">
+        <div className="text-center flex flex-col items-center gap-3 py-8">
+          <Ornament variant="fleuron" className="w-24 h-4 text-ink-faint" />
           <p className="m-0 prose-measure">
             Ta bibliothèque est vide. Ajoute un livre ou colle ta liste, on ne juge pas le retard.
           </p>
-          <Ornament variant="cul-de-lampe" className="w-20 h-8 text-ink-faint" />
+          <button type="button" className="btn btn-primary" onClick={() => setAddOpen(true)}>
+            Ajouter mon premier livre
+          </button>
         </div>
       ) : filtered.length === 0 ? (
-        <p className="m-0 text-sm text-ink-soft text-center py-6">
-          Rien ne correspond à ces filtres.
-        </p>
+        <div className="text-center flex flex-col items-center gap-3 py-6">
+          <p className="m-0 text-sm text-ink-soft">Rien ne correspond à cette recherche.</p>
+          <button type="button" className="btn" onClick={resetFilters}>
+            Tout réafficher
+          </button>
+        </div>
       ) : (
-        <ul className="m-0 p-0 list-none flex flex-col gap-2" aria-label="Livres de ta bibliothèque">
+        <ul
+          className="m-0 p-0 list-none grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3"
+          aria-label="Livres de ta bibliothèque"
+        >
           {filtered.map((b) => (
             <BookCard key={b.id} book={b} onDelete={setToDelete} />
           ))}

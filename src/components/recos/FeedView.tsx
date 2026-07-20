@@ -17,25 +17,30 @@ function batchMotive(batch: RecoBatch, profileFingerprint: string | null, profil
 }
 
 /** Fil : vue chronologique des lots archivés, avec le sort de chaque titre (SPEC §4.2). */
-export function FeedView() {
+export function FeedView({ onGoToday }: { onGoToday?: () => void }) {
   const { feed, profile } = useAppState();
 
   if (feed.length === 0) {
     return (
-      <div className="text-center flex flex-col items-center gap-3 py-10">
+      <div className="text-center flex flex-col items-center gap-3 py-8">
+        <Ornament variant="fleuron" className="w-24 h-4 text-ink-faint" />
         <p className="m-0 prose-measure">
           Le fil est vide. Chaque liste régénérée viendra s'archiver ici, avec le sort de chaque titre.
         </p>
-        <Ornament variant="cul-de-lampe" className="w-20 h-8 text-ink-faint" />
+        {onGoToday ? (
+          <button type="button" className="btn" onClick={onGoToday}>
+            Voir la liste du jour
+          </button>
+        ) : null}
       </div>
     );
   }
 
   return (
-    <ul className="m-0 p-0 list-none flex flex-col gap-4" aria-label="Lots archivés">
+    <ul className="m-0 p-0 list-none flex flex-col gap-3" aria-label="Lots archivés">
       {feed.map((batch) => (
         <li key={batch.id}>
-          <article className="border border-ink-faint p-3 flex flex-col gap-2">
+          <article className="card p-3 flex flex-col gap-2">
             <header className="flex flex-col gap-0.5">
               <span className="overline">{formatDate(batch.generatedAt)}</span>
               <span className="text-sm text-ink-soft">

@@ -30,7 +30,7 @@ export function VerdictForm({ book }: VerdictFormProps) {
   };
 
   return (
-    <section aria-label="Statut et verdict" className="flex flex-col gap-3 border border-ink-faint p-4">
+    <section aria-label="Statut et verdict" className="card flex flex-col gap-3 p-4">
       <h2 className="overline m-0">Ta lecture</h2>
 
       <div role="group" aria-label="Statut" className="flex flex-wrap gap-1.5">

@@ -4,7 +4,8 @@ import { coverUrl } from "../../lib/openLibrary";
 interface CoverProps {
   coverId: number | null;
   title: string;
-  size: "M" | "L";
+  /** M : vignette de liste ; L : fiche ; grid : pleine largeur de carte, ratio 2/3 réservé. */
+  size: "M" | "L" | "grid";
   className?: string;
 }
 
@@ -32,18 +33,20 @@ export function Cover({ coverId, title, size, className }: CoverProps) {
     setFailed(false);
   }, [coverId]);
 
-  const dims = size === "L" ? "w-40 h-60" : "w-14 h-[84px]";
+  const dims =
+    size === "L" ? "w-40 h-60" : size === "grid" ? "w-full aspect-[2/3] h-auto" : "w-14 h-[84px]";
   const boxClass = `${dims} shrink-0 ${className ?? ""}`;
+  const imgSize = size === "grid" ? "L" : size;
 
   if (coverId !== null && !failed) {
     return (
       <img
-        src={coverUrl(coverId, size)}
+        src={coverUrl(coverId, imgSize)}
         alt=""
         loading="lazy"
         draggable={false}
         onError={() => setFailed(true)}
-        className={`${boxClass} object-cover border border-ink-faint bg-paper-deep`}
+        className={`${boxClass} object-cover ${size === "grid" ? "" : "border border-ink-faint"} bg-paper-deep`}
       />
     );
   }
@@ -51,12 +54,12 @@ export function Cover({ coverId, title, size, className }: CoverProps) {
   return (
     <div
       aria-hidden="true"
-      className={`${boxClass} border border-ink-faint bg-paper-deep flex flex-col items-center justify-center gap-1 text-ink-soft`}
+      className={`${boxClass} ${size === "grid" ? "" : "border border-ink-faint"} bg-paper-deep flex flex-col items-center justify-center gap-1 text-ink-soft`}
     >
-      <span className={`font-serif ${size === "L" ? "text-4xl" : "text-lg"}`}>{initials(title)}</span>
+      <span className={`font-serif ${size === "M" ? "text-lg" : "text-4xl"}`}>{initials(title)}</span>
       <svg
         viewBox="0 0 24 8"
-        className={size === "L" ? "w-10" : "w-6"}
+        className={size === "M" ? "w-6" : "w-10"}
         fill="none"
         stroke="currentColor"
         aria-hidden="true"

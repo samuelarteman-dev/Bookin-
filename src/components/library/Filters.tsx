@@ -11,7 +11,7 @@ interface FiltersProps {
   onVerdict: (v: VerdictFilter) => void;
 }
 
-function FilterButton({
+function FilterPill({
   active,
   label,
   onClick,
@@ -25,7 +25,7 @@ function FilterButton({
       type="button"
       onClick={onClick}
       aria-pressed={active}
-      className={`min-h-[44px] px-3 border text-sm font-semibold ${
+      className={`shrink-0 min-h-[44px] px-3.5 border rounded-full text-sm font-semibold transition-colors duration-150 ${
         active ? "border-ink bg-ink text-paper" : "border-ink-faint text-ink-soft hover:bg-gold-pale"
       }`}
     >
@@ -34,15 +34,19 @@ function FilterButton({
   );
 }
 
-/** Filtres par statut et par verdict (SPEC §4). */
+/** Filtres rapides en pastilles horizontales : par statut, par verdict (SPEC §4). */
 export function Filters({ status, verdict, onStatus, onVerdict }: FiltersProps) {
   const statuses: StatusFilter[] = ["all", "to_read", "reading", "finished"];
   const verdicts: VerdictFilter[] = ["all", "loved", "disliked", "abandoned"];
   return (
-    <div className="flex flex-col gap-2">
-      <div role="group" aria-label="Filtrer par statut" className="flex flex-wrap gap-1.5">
+    <div className="flex flex-col gap-1.5">
+      <div
+        role="group"
+        aria-label="Filtrer par statut"
+        className="flex gap-1.5 overflow-x-auto -mx-4 px-4 pb-0.5"
+      >
         {statuses.map((s) => (
-          <FilterButton
+          <FilterPill
             key={s}
             active={status === s}
             label={s === "all" ? "Tous" : STATUS_LABELS[s]}
@@ -50,9 +54,13 @@ export function Filters({ status, verdict, onStatus, onVerdict }: FiltersProps) 
           />
         ))}
       </div>
-      <div role="group" aria-label="Filtrer par verdict" className="flex flex-wrap gap-1.5">
+      <div
+        role="group"
+        aria-label="Filtrer par verdict"
+        className="flex gap-1.5 overflow-x-auto -mx-4 px-4 pb-0.5"
+      >
         {verdicts.map((v) => (
-          <FilterButton
+          <FilterPill
             key={v}
             active={verdict === v}
             label={v === "all" ? "Tout verdict" : VERDICT_LABELS[v]}

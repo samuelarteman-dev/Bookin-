@@ -5,13 +5,27 @@
   --font-sans: "Source Sans 3", system-ui, sans-serif;
 
   --color-paper: #F5EFDF;      /* fond crème général */
-  --color-paper-deep: #EDE3CA; /* cartes, encadrés, espaces réservés */
+  --color-paper-raised: #FAF5E9; /* surface des cartes : un cran plus clair que le fond */
+  --color-paper-deep: #EDE3CA; /* encadrés, espaces réservés, squelettes */
   --color-ink: #1C3A5E;        /* encre bleu de Prusse : texte principal, filets appuyés */
   --color-ink-soft: #44607F;   /* texte secondaire */
   --color-ink-faint: #A5B0C0;  /* filets fins, bordures discrètes */
   --color-gold: #C9971B;       /* jaune moutarde : surlignage ponctuel, jamais du texte seul */
   --color-gold-pale: #F2E5BE;  /* fond de surlignage, survols */
   --color-madder: #8C3B2E;     /* garance : erreurs, abandons */
+
+  /* Ombres chaudes, teintées terre d'ombre : jamais de gris qui salit le crème. */
+  --shadow-card: 0 1px 2px rgb(74 52 14 / 0.10), 0 2px 8px rgb(74 52 14 / 0.08);
+  --shadow-card-hover: 0 2px 4px rgb(74 52 14 / 0.12), 0 8px 20px rgb(74 52 14 / 0.10);
+
+  /* Rayons modérés : ni angles vifs, ni pastilles. */
+  --radius-card: 6px;
+  --radius-chip: 4px;
+
+  /* Mouvement : courbe naturelle, 150 à 250 ms, jamais au-delà de 300. */
+  --ease-natural: cubic-bezier(0.2, 0, 0, 1);
+  --duration-fast: 150ms;
+  --duration-base: 200ms;
 }
 
 @layer base {
@@ -41,7 +55,18 @@
   textarea {
     font: inherit;
     color: inherit;
-    border-radius: 0;
+  }
+
+  /* Le système demande le calme : tout mouvement se désactive. */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
   }
 }
 
@@ -55,6 +80,7 @@
     min-height: 44px;
     padding: 0.5rem 1rem;
     border: 1px solid var(--color-ink);
+    border-radius: var(--radius-chip);
     background-color: var(--color-paper);
     color: var(--color-ink);
     font-family: var(--font-sans);
@@ -62,10 +88,19 @@
     letter-spacing: 0.02em;
     cursor: pointer;
     text-align: center;
+    transition:
+      background-color var(--duration-fast) var(--ease-natural),
+      color var(--duration-fast) var(--ease-natural),
+      border-color var(--duration-fast) var(--ease-natural),
+      transform var(--duration-fast) var(--ease-natural);
   }
 
   .btn:hover:not(:disabled) {
     background-color: var(--color-gold-pale);
+  }
+
+  .btn:active:not(:disabled) {
+    transform: translateY(1px);
   }
 
   .btn:disabled {
@@ -101,6 +136,7 @@
     min-height: 44px;
     padding: 0.5rem 0.75rem;
     border: 1px solid var(--color-ink);
+    border-radius: var(--radius-chip);
     background-color: var(--color-paper);
     color: var(--color-ink);
   }
@@ -127,14 +163,16 @@
     line-height: 1.7;
   }
 
-  /* Dialogues natifs, filetés, angles droits. */
+  /* Dialogues natifs, filetés, en surface élevée. */
   dialog {
     border: 1px solid var(--color-ink);
-    background-color: var(--color-paper);
+    border-radius: var(--radius-card);
+    background-color: var(--color-paper-raised);
     color: var(--color-ink);
     padding: 0;
     max-width: min(34rem, calc(100vw - 2rem));
     width: 100%;
+    box-shadow: var(--shadow-card-hover);
   }
 
   dialog::backdrop {
@@ -157,4 +195,55 @@
 
   .spinner-dot:nth-child(2) { animation-delay: 0.2s; }
   .spinner-dot:nth-child(3) { animation-delay: 0.4s; }
+
+  /* Carte élevée : surface plus claire que le fond, ombre chaude, deux niveaux. */
+  .card {
+    background-color: var(--color-paper-raised);
+    border: 1px solid var(--color-ink-faint);
+    border-radius: var(--radius-card);
+    box-shadow: var(--shadow-card);
+  }
+
+  .card-interactive {
+    transition:
+      box-shadow var(--duration-base) var(--ease-natural),
+      transform var(--duration-base) var(--ease-natural);
+  }
+
+  .card-interactive:hover {
+    box-shadow: var(--shadow-card-hover);
+  }
+
+  .card-interactive:active {
+    transform: translateY(1px);
+    box-shadow: var(--shadow-card);
+  }
+
+  /* Puce compacte : statut ou verdict, lisible d'un coup d'œil. */
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.125rem 0.5rem;
+    border: 1px solid transparent;
+    border-radius: var(--radius-chip);
+    font-family: var(--font-sans);
+    font-size: 0.72rem;
+    font-weight: 600;
+    line-height: 1.4;
+    white-space: nowrap;
+  }
+
+  /* Squelette de chargement : la forme du contenu attendu, en pulsation douce. */
+  @keyframes skeleton-pulse {
+    0%, 100% { opacity: 0.55; }
+    50% { opacity: 1; }
+  }
+
+  .skeleton {
+    display: block;
+    background-color: var(--color-paper-deep);
+    border-radius: var(--radius-chip);
+    animation: skeleton-pulse 1.4s var(--ease-natural) infinite;
+  }
 }

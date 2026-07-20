@@ -9,7 +9,7 @@ interface ErrorNoticeProps {
 
 export function ErrorNotice({ message, onRetry, retryLabel, retryDisabled }: ErrorNoticeProps) {
   return (
-    <div role="alert" className="border border-madder bg-paper p-3 flex flex-col gap-2">
+    <div role="alert" className="border border-madder bg-paper rounded-card p-3 flex flex-col gap-2">
       <p className="text-madder text-sm font-semibold m-0">{message}</p>
       {onRetry ? (
         <div>
