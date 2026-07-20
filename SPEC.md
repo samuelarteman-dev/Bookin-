@@ -1,12 +1,12 @@
-# SPEC : Margin
+# SPEC : Bookiné
 
-Spécification complète issue de l'interview du 19 juillet 2026. Ce document est la référence unique de la session de construction. Toute décision ci-dessous a été tranchée avec le propriétaire du projet ; ne les rediscute pas, applique-les.
+Spécification complète issue de l'interview du 19 juillet 2026, révisée lors de la refonte du 20 juillet 2026 (Margin devient Bookiné). Ce document est la référence unique. Toute décision ci-dessous a été tranchée avec le propriétaire du projet ; ne les rediscute pas, applique-les.
 
 ---
 
 ## 1. Vue d'ensemble
 
-Margin est une app web personnelle de recommandation et de suivi de lecture. L'utilisateur enregistre ses livres avec un verdict, l'IA analyse ses goûts et propose des lectures vérifiées contre Open Library. Usage solo, aucun compte, aucune base de données : tout vit dans le localStorage du navigateur.
+Bookiné (mot-valise entre « bouquiner » et « book », accent aigu sur le e final) est une app web personnelle de recommandation et de suivi de lecture. L'utilisateur enregistre ses livres avec un verdict, l'IA analyse ses goûts et propose des lectures vérifiées contre Open Library. Usage solo, aucun compte, aucune base de données : tout vit dans le localStorage du navigateur.
 
 Principes non négociables :
 
@@ -33,7 +33,8 @@ Principes non négociables :
 
 | Usage | Modèle | Notes |
 |---|---|---|
-| Explications (« pourquoi ce livre ») | `claude-haiku-4-5` | Alias stable de `claude-haiku-4-5-20251001`. 1 $/5 $ par MTok |
+| Explications (« pourquoi ce livre ») | `claude-haiku-4-5` | Alias stable de `claude-haiku-4-5-20251001`. 1 $/5 $ par MTok. `temperature: 1.0` explicite (plafond et défaut de l'API : la variabilité vient des leviers structurels du prompt) |
+| Conversation sur une reco (`chat`) | `claude-haiku-4-5` | Réponses courtes, même voix que les explications, `temperature: 1.0` |
 | Parsing d'import | `claude-haiku-4-5` | Tâche mécanique, le modèle rapide suffit |
 | Recommandations + portrait | `claude-sonnet-5` | Génération courante, 3 $/15 $ par MTok. **Deux pièges** : la réflexion adaptative est active par défaut, la désactiver avec `thinking: { type: "disabled" }` pour tenir le budget de 10 s ; tout `temperature` non standard renvoie une erreur 400, ne jamais passer ce paramètre |
 | Repli documenté | `claude-sonnet-4-6` | Toujours actif. Si `claude-sonnet-5` pose problème, ce repli fonctionne sans le paramètre `thinking` |
@@ -74,11 +75,14 @@ Commandes : `npm run dev` (Vite seul), `npx netlify dev` (front + fonction en lo
 Identifiants en anglais dans le code, libellés en français dans l'interface.
 
 ```ts
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 3;
 
 export type BookStatus = "to_read" | "reading" | "finished";
 export type Verdict = "loved" | "disliked" | "abandoned";
 export type Audacity = "safe" | "balanced" | "bold";
+export type Density = "easy" | "any" | "demanding";
+export type Pace = "fast" | "any" | "slow";
+export type Length = "short" | "any" | "long";
 export type BookOrigin = "manual" | "import" | "recommendation";
 
 export interface OpenLibraryRef {
@@ -122,6 +126,9 @@ export interface RecoBatch {
   kind: "main" | "contextual";
   generatedAt: string;
   audacity: Audacity;
+  density: Density;                 // réglages au moment de la génération,
+  pace: Pace;                       // pour dériver la péremption
+  length: Length;
   context: string | null;           // l'envie du moment, si kind === "contextual"
   profileFingerprint: string | null; // null tant qu'aucun portrait n'existe
   signalSeq: number;                // compteur de signaux à la génération
@@ -136,9 +143,19 @@ export interface Rejection {
   rejectedAt: string;
 }
 
+/** Personnalisation à quatre axes. « any » = « peu importe » : l'axe n'est pas envoyé au prompt. */
 export interface Prefs {
-  audacity: Audacity;         // défaut : "balanced"
+  audacity: Audacity;         // défaut : "balanced" ; Valeur sûre · Équilibré · Sors-moi de ma zone
+  density: Density;           // défaut : "any" ; Facile à lire · Peu importe · Exigeant
+  pace: Pace;                 // défaut : "any" ; Ça avance vite · Peu importe · Lent et contemplatif
+  length: Length;             // défaut : "any" ; Court (moins de 250 pages) · Peu importe · Long
 }
+
+/** Fil de conversation par recommandation (clé : workKey). */
+export type ChatRole = "user" | "assistant";
+export interface ChatMessage { role: ChatRole; text: string; at: string; }
+export interface ChatThread { messages: ChatMessage[]; }   // plafond : 10 messages
+export type ThreadsState = Record<string, ChatThread>;
 
 export interface Meta {
   schemaVersion: number;
@@ -166,8 +183,10 @@ Précisions sémantiques :
 | `margin.rejects` | `Rejection[]` | Sacré |
 | `margin.prefs` | `Prefs` | Sacré |
 | `margin.cache.explanations` | `Record<string, { text: string, lastUsedAt: string }>` | Sacrifiable, plafonné à 200 entrées, éviction par `lastUsedAt` |
+| `margin.threads` | `ThreadsState` | Plafonné à 30 fils, éviction par ancienneté du dernier message |
+| `margin.cache.chat` | `Record<string, { text: string, lastUsedAt: string }>` (clé `workKey\|fnv1a(question normalisée)`) | Sacrifiable, plafonné à 200 entrées |
 
-Chaque clé est lue et validée indépendamment par Zod (valeurs par défaut sur les champs manquants). Une clé corrompue est réinitialisée à sa valeur par défaut avec un avertissement console, sans toucher aux autres.
+Le préfixe historique `margin.` est conservé volontairement après le renommage en Bookiné : le changer détruirait les données existantes. Chaque clé est lue et validée indépendamment par Zod (valeurs par défaut sur les champs manquants). Une clé corrompue est réinitialisée à sa valeur par défaut avec un avertissement console, sans toucher aux autres.
 
 ### 3.2 Le compteur de signaux (`signalSeq`)
 
@@ -175,18 +194,19 @@ Chaque clé est lue et validée indépendamment par Zod (valeurs par défaut sur
 
 Il sert à dériver la péremption sans aucun stockage supplémentaire :
 
-- Liste principale « à rafraîchir » si `meta.signalSeq - recs.main.signalSeq >= 3`, ou si `prefs.audacity !== recs.main.audacity`, ou si `profile.fingerprint !== recs.main.profileFingerprint`.
+- Liste principale « à rafraîchir » si `meta.signalSeq - recs.main.signalSeq >= 3`, ou si l'un des quatre axes de `prefs` diffère de ceux mémorisés par `recs.main`, ou si `profile.fingerprint !== recs.main.profileFingerprint`. Un changement de réglage ne déclenche jamais d'appel : badge seulement.
 - Portrait « armé » pour régénération si `ratedCount(now) - profile.ratedCount >= 10`.
 
 ### 3.3 Migrations de schéma
 
-- Au chargement et à l'import JSON : lire `meta.schemaVersion`, appliquer la chaîne de fonctions pures `migrations[v]` (v1 vers v2, v2 vers v3, etc.) jusqu'à `SCHEMA_VERSION`, puis valider par Zod avec défauts. Fichier `src/lib/migrate.ts`.
+- Au chargement et à l'import JSON : lire `meta.schemaVersion`, appliquer la chaîne de fonctions pures `migrations[v]` jusqu'à `SCHEMA_VERSION`, puis valider par Zod avec défauts. Fichier `src/lib/migrate.ts`.
+- Migrations existantes : v1→v2 (fils de conversation et cache des réponses, vides), v2→v3 (axes de personnalisation au neutre, sur les préférences comme sur les lots via défauts Zod).
 - Ajouter un champ = incrémenter `SCHEMA_VERSION`, écrire une migration courte, ajouter le défaut Zod.
-- Un export d'une version future (numéro supérieur à `SCHEMA_VERSION`) est refusé à l'import avec le message « Cet export vient d'une version plus récente de Margin. »
+- Un export d'une version future (numéro supérieur à `SCHEMA_VERSION`) est refusé à l'import avec le message « Cet export vient d'une version plus récente de Bookiné. »
 
 ### 3.4 Export / import JSON
 
-- Export : un fichier unique `margin-export-AAAA-MM-JJ.json` de la forme `{ app: "margin", schemaVersion, exportedAt, data: { meta, library, profile, recs, feed, rejects, prefs, cache } }`. Le cache d'explications est inclus (il coûte peu et restaure l'instantanéité).
+- Export : un fichier unique `bookine-export-AAAA-MM-JJ.json` de la forme `{ app: "margin", schemaVersion, exportedAt, data: { meta, library, profile, recs, feed, rejects, prefs, cache, threads, chatCache } }`. `app: "margin"` reste l'identifiant interne du format (compatibilité des anciens exports). Les caches sont inclus (ils coûtent peu et restaurent l'instantanéité).
 - Import : lecture du fichier, validation, migration, puis **remplacement intégral** des données après une boîte de confirmation qui affiche le contenu entrant (« 42 livres, 12 rejets, portrait du 3 mars. Remplacer tes données actuelles ? »). Pas de fusion.
 
 ---
@@ -197,10 +217,12 @@ Navigation par onglets en bas d'écran, mobile-first, `react-router-dom` :
 
 | Route | Écran |
 |---|---|
-| `/` | Bibliothèque (accueil) : livres filtrables par statut et par verdict, bouton d'ajout, accès à l'import en vrac |
-| `/recos` | Recommandations : segment « Aujourd'hui / Fil ». « Aujourd'hui » = liste vivante + bloc contextuel + champ d'envie. « Fil » = vue chronologique des lots archivés |
-| `/profil` | Profil : portrait, curseur d'audace, statistiques, export/import, liste des rejetés avec réhabilitation |
-| `/livre/:id` | Fiche livre : détail, verdict éditable, note, lien Open Library, explication IA si disponible en cache |
+| `/` | Bibliothèque (accueil) : grille de cartes à couverture dominante (2 colonnes sur mobile, 3-4 au-delà), puces de statut et de verdict, recherche dès 20 livres, filtres en pastilles, suppression avec confirmation et annulation, bouton d'ajout, accès à l'import en vrac |
+| `/recos` | Recommandations : segment « Aujourd'hui / Fil ». « Aujourd'hui » = liste vivante + bloc contextuel + champ d'envie. « Fil » = vue chronologique des lots archivés. Sous chaque explication : fil de conversation « Lui demander » |
+| `/profil` | Profil : portrait, panneau de personnalisation à quatre axes, statistiques, export/import, liste des rejetés avec réhabilitation |
+| `/livre/:id` | Fiche livre : détail, verdict éditable (icônes pouce levé / pouce baissé / livre barré), note, lien Open Library, explication IA si disponible en cache |
+
+Chaque écran pose sa balise de titre (« Bibliothèque · Bookiné », etc.) via le hook `usePageTitle`. Un manifeste web (`public/manifest.webmanifest`, icônes générées, `display: standalone`, couleur de thème encre) permet l'installation sur écran d'accueil.
 
 ### 4.1 Arborescence
 
@@ -244,16 +266,16 @@ netlify.toml
 
 ## 5. Contrats de la fonction `/api/claude`
 
-Une seule fonction, des **actions typées**. Les prompts système, le choix des modèles et `max_tokens` vivent côté serveur : la clé ne peut servir qu'aux quatre usages prévus.
+Une seule fonction, des **actions typées**. Les prompts système, le choix des modèles et `max_tokens` vivent côté serveur : la clé ne peut servir qu'aux cinq usages prévus.
 
 Requête : `POST /api/claude` avec `{ "action": string, "payload": object, "retryHint": boolean? }`.
-Réponse : `200 { ok: true, data }` ou `{ ok: false, error: { code, message } }` avec `code` parmi `timeout`, `rate_limited`, `auth`, `upstream`, `bad_json`, `bad_request`.
+Réponse : `200 { ok: true, data }` ou `{ ok: false, error: { code, message } }` avec `code` parmi `timeout`, `rate_limited`, `auth`, `upstream`, `bad_json`, `bad_request`, `truncated`.
 
-La fonction : valide `action` et la forme du payload ; construit le prompt ; appelle Anthropic (timeout 8 500 ms, `maxRetries: 0`) ; retire les éventuelles clôtures de code Markdown ; fait `JSON.parse` dans un `try/catch` ; valide la forme minimale ; renvoie. En cas de JSON invalide elle répond `bad_json` **sans retenter** (le retry appartient au client, voir 9.1). `retryHint: true` ajoute au prompt une consigne renforcée de JSON strict.
+La fonction : valide `action` et la forme du payload ; construit le prompt ; appelle Anthropic (timeout 8 500 ms, `maxRetries: 0`) ; retire les éventuelles clôtures de code Markdown ; fait `JSON.parse` dans un `try/catch` ; **en cas d'échec, applique une réparation déterministe des caractères de contrôle bruts à l'intérieur des chaînes** (les modèles émettent parfois de vrais sauts de ligne dans une valeur) puis retente le parse ; valide la forme minimale ; renvoie. Si le parse échoue encore : `truncated` quand `stop_reason === "max_tokens"` (réponse coupée), sinon `bad_json`, **sans retenter** (le retry appartient au client, voir 9.1). `retryHint: true` ajoute au prompt une consigne renforcée de JSON strict.
 
 Mapping des erreurs Anthropic : 401/403 vers `auth` ; 429 vers `rate_limited` ; 5xx et 529 vers `upstream` ; dépassement du timeout vers `timeout`.
 
-Tous les prompts système exigent : un JSON valide sans préambule ni balises Markdown, le tutoiement, les guillemets français, aucun tiret cadratin, aucun mot de la liste interdite (voir 13.4) dans les textes destinés à l'affichage.
+Tous les prompts système exigent : un JSON valide sans préambule ni balises Markdown, l'échappement `\n` des retours à la ligne dans les chaînes, le tutoiement, les guillemets français, aucun tiret cadratin, aucun mot de la liste interdite (voir 13.4) dans les textes destinés à l'affichage.
 
 ### 5.1 `parse_import` (Haiku, `max_tokens: 1500`)
 
@@ -271,25 +293,37 @@ Entrée :
   "rejections": [{ "title": "", "author": "", "reason": "?" }],
   "ownedTitles": ["string"],
   "audacity": "safe | balanced | bold",
+  "density": "easy | demanding (absent si « peu importe »)",
+  "pace": "fast | slow (absent si « peu importe »)",
+  "length": "short | long (absent si « peu importe »)",
   "context": "string | null",
   "count": 10
 }
 ```
 Sortie : `{ recommendations: [{ title: string, author: string, originalTitle: string | null }] }`.
 
+Un axe au neutre n'est **pas envoyé** : on ne pollue pas le contexte avec du vide. Chaque axe présent est traité par le prompt comme une contrainte dure (`short` = moins de 250 pages strictement, `long` = au moins 450 pages, etc.).
+
 Budget de contexte (décision ferme) : le portrait + les 25 derniers verdicts détaillés avec leurs « pourquoi » injectés tels quels + jusqu'à 40 rejets récents avec raisons + la liste complète des titres possédés (titres seuls, format compact, pour exclusion) + le cran d'audace + l'envie éventuelle. Taille bornée quelle que soit la bibliothèque.
 
 Consignes du prompt : `title` = appellation courante pour un lectorat francophone (« L'Étranger », jamais « The Stranger ») ; `originalTitle` = titre original si différent (il sert au matching OL) ; exclure strictement les titres possédés et rejetés ; livres réels et notoires uniquement. Audace : `safe` = valeurs sûres proches des goûts confirmés ; `balanced` = mélange ; `bold` = écarts assumés hors des genres fréquentés, mais reliés à un fil du profil. Avec `context`, l'envie prime sur le reste.
 
-### 5.3 `explain` (Haiku, `max_tokens: 250`)
+### 5.3 `explain` (Haiku, `max_tokens: 350`, `temperature: 1.0`)
 
-Entrée : `{ book: { title, author }, profile: string | null, fallbackVerdicts: [...] | null }` (`fallbackVerdicts` : liste compacte des verdicts, seulement quand aucun portrait n'existe).
-Sortie : `{ explanation: string }` : deux ou trois phrases qui citent explicitement un ou deux livres notés. Le cran d'audace n'entre pas dans ce prompt (il choisit les livres, il ne change pas la raison d'une affinité).
+Entrée : `{ book: { title, author }, profile: string | null, fallbackVerdicts: [...] | null, previousExplanations: string[], angle: "kinship" | "contrast" | "text" | "reader" }`.
+`fallbackVerdicts` : liste compacte des verdicts, seulement quand aucun portrait n'existe. `previousExplanations` : les trois dernières notes produites (lues du cache côté client), injectées comme contre-exemples avec interdiction d'en réutiliser structure, rythme ou ouverture. `angle` : rotation déterministe côté client (nombre d'entrées du cache modulo 4) parmi rapprochement avec un aimé, contraste avec un abandon, caractéristique du texte, remarque sur le lecteur.
+Sortie : `{ explanation: string }` : deux à quatre phrases, dont une très courte, qui citent un ou deux livres notés. Voix de lettré exalté (voir 13.5). Le cran d'audace n'entre pas dans ce prompt (il choisit les livres, il ne change pas la raison d'une affinité).
 
 ### 5.4 `profile` (Sonnet, `max_tokens: 800`, `thinking` désactivé)
 
-Entrée : `{ verdicts: [{ title, author, verdict, abandonedAt?, note? }], ratedCount: number }` : tous les verdicts, plafonnés aux 200 plus récents.
-Sortie : `{ profile: string }` : exactement deux paragraphes, qui citent des titres, nomment des tensions et des évolutions, sans flatterie.
+Entrée : `{ verdicts: [{ title, author, verdict, abandonedAt?, note? }], ratedCount: number }` : les verdicts, plafonnés aux **120** plus récents (200 auparavant : resserré pour tenir le budget de temps de la fonction).
+Sortie : `{ profile: string }` : exactement deux paragraphes de 80 à 120 mots chacun, qui citent des titres, nomment des tensions et des évolutions, sans flatterie. Le prompt exige la séparation `\n\n` échappée, jamais un vrai saut de ligne dans la valeur JSON.
+
+### 5.5 `chat` (Haiku, `max_tokens: 250`, `temperature: 1.0`)
+
+Entrée : `{ book: { title, author }, explanation: string | null, profile: string | null, history: [{ role: "user" | "assistant", text: string }], question: string }`.
+Le contexte se limite au livre, à sa note de marge, au portrait et à l'historique du fil : **jamais la bibliothèque entière**. La fonction refuse un `history` de plus de 10 messages et une question vide ou de plus de 500 caractères.
+Sortie : `{ answer: string }` : deux à quatre phrases, même voix que les explications, réponse à la question et à elle seule, franchise si le modèle ne sait pas.
 
 ---
 
@@ -382,6 +416,20 @@ Open Library a le dernier mot sur l'existence, le `workKey` et la couverture. L'
 - Champ libre sur l'écran Recommandations. Génère un lot `contextual` de 3 titres vérifiés, affiché dans un bloc distinct sous la liste principale, avec l'envie en titre.
 - Persistant (il survit au rechargement) jusqu'à une nouvelle envie ou sa fermeture ; l'ancien lot part au fil. Rejets et ajouts y fonctionnent comme sur la liste principale.
 
+### 8.7 Suppression d'un livre
+
+- Poubelle sur chaque carte de la bibliothèque (44 px, hors du lien vers la fiche), confirmation par modale sobre (`ConfirmDialog`, jamais `window.confirm`).
+- À la confirmation : retrait immédiat et persisté (il survit au rechargement), `signalSeq` +1 si le livre était noté (le goût exprimé change), cascade sur les explications en cache, le fil de conversation et les réponses en cache du `workKey`.
+- Annulation : bande discrète en bas d'écran pendant 6 secondes ; « Annuler » réinsère le livre à sa position d'origine sans toucher au signal. Expiration : rien d'autre ne se passe.
+
+### 8.8 Conversation sur une recommandation
+
+- Sous chaque explication dépliée, un bouton « Lui demander » (« Reprendre le fil » si le fil existe) ouvre la discussion sur ce livre précis.
+- Trois questions suggérées en pastilles, générées localement (aucun appel) selon le livre et la bibliothèque : « C'est long ? » ; « Pourquoi tu me proposes ça alors que j'ai lâché “X” ? » si un abandon du même auteur existe, sinon « Par où commencer chez {auteur} ? » ou « Meilleur que “Y” ? » ; « Qu'est-ce qui va m'agacer dedans ? ». Plus un champ libre.
+- Fil persisté dans `margin.threads`, il survit au rechargement. Plafond de 10 messages, avec message clair au plafond ; la fonction refuse au-delà.
+- Chaque réponse part en cache (`margin.cache.chat`, clé `workKey|fnv1a(question normalisée)`) : une question déjà posée sur ce livre ne repart jamais à l'API.
+- Verrou single-flight sur l'action `chat`, mêmes gels hors ligne et 429 que le reste.
+
 ---
 
 ## 9. Gestion des erreurs
@@ -390,14 +438,16 @@ Open Library a le dernier mot sur l'existence, le `workKey` et la couverture. L'
 
 | Situation | Comportement |
 |---|---|
-| `bad_json` (JSON malformé ou réponse vide) | **Une seule** re-tentative automatique immédiate avec `retryHint: true`. Nouvel échec : encart d'erreur + bouton « Réessayer » |
-| `timeout` (12 s client ou 8,5 s fonction) | Pas de retry automatique. Encart + « Réessayer » |
-| `upstream` (5xx, 529) | Pas de retry automatique. Encart + « Réessayer » |
-| `rate_limited` (429) | Message dédié, **boutons IA gelés 60 secondes** avec compte à rebours visible |
+| `bad_json` (JSON malformé après réparation) | **Une seule** re-tentative automatique immédiate avec `retryHint: true`. Nouvel échec : « L'IA a répondu dans un format illisible, deux fois de suite. Réessaie. » |
+| `truncated` (réponse coupée par `max_tokens`) | Pas de retry automatique. « L'IA a écrit trop long et sa réponse a été coupée en route. Réessaie. » |
+| `timeout` (12 s client ou 8,5 s fonction) | Pas de retry automatique. « L'IA a dépassé le délai. Une longue bibliothèque peut la ralentir. Réessaie. » |
+| `upstream` (5xx, 529, réponse illisible) | Pas de retry automatique. « Le serveur de l'IA ne répond pas correctement. Réessaie dans un instant. » |
+| `rate_limited` (429) | « L'IA sature. Souffle une minute, elle aussi. » **Boutons IA gelés 60 secondes** avec compte à rebours visible |
 | `auth` (401, 403) | « La clé API ne répond plus. Vérifie la configuration côté Netlify. » Sans bouton réessayer |
+| `not_enough_rated` (portrait demandé sous le seuil) | « Pas de portrait sans matière : note au moins 6 livres d'abord. » Sans bouton réessayer |
 | `offline` | Voir section 10 |
 
-Jamais plus d'un retry automatique par action utilisateur, quel que soit le chemin.
+Chaque cas a son message : jamais deux causes distinctes sous un même message flou. Jamais plus d'un retry automatique par action utilisateur, quel que soit le chemin.
 
 ### 9.2 Affichage
 
@@ -441,9 +491,9 @@ Compteurs composés typographiquement (grands chiffres Caslon, filets fins), zé
 
 ---
 
-## 13. Direction visuelle : néo-victorien lettré
+## 13. Direction visuelle : néo-victorien lettré, incarné
 
-Une bibliothèque de 1890 numérisée avec goût. Sobre, dense, chaleureux. Si le rendu ressemble à un template SaaS avec une police fantaisie, c'est raté.
+Une bibliothèque de 1890 numérisée avec goût, servie comme une app de 2026. Sobre, dense, chaleureux, avec de la matière : des cartes qui existent physiquement, des états qui répondent. Si le rendu ressemble à un template SaaS avec une police fantaisie, c'est raté ; s'il ressemble à un document plat, c'est raté aussi.
 
 ### 13.1 Jetons `@theme` (dans `styles/theme.css`)
 
@@ -454,18 +504,42 @@ Une bibliothèque de 1890 numérisée avec goût. Sobre, dense, chaleureux. Si l
   --font-serif: "Libre Caslon Text", Georgia, serif;
   --font-sans: "Source Sans 3", system-ui, sans-serif;
 
-  --color-paper: #F5EFDF;      /* fond crème général */
-  --color-paper-deep: #EDE3CA; /* cartes, encadrés, espaces réservés */
-  --color-ink: #1C3A5E;        /* encre bleu de Prusse : texte principal, filets appuyés */
-  --color-ink-soft: #44607F;   /* texte secondaire */
-  --color-ink-faint: #A5B0C0;  /* filets fins, bordures discrètes */
-  --color-gold: #C9971B;       /* jaune moutarde : surlignage ponctuel, jamais du texte seul */
-  --color-gold-pale: #F2E5BE;  /* fond de surlignage, survols */
-  --color-madder: #8C3B2E;     /* garance : erreurs, abandons */
+  --color-paper: #F5EFDF;        /* fond crème général */
+  --color-paper-raised: #FAF5E9; /* surface des cartes : un cran plus clair que le fond */
+  --color-paper-deep: #EDE3CA;   /* encadrés, espaces réservés, squelettes */
+  --color-ink: #1C3A5E;          /* encre bleu de Prusse : texte principal, filets appuyés */
+  --color-ink-soft: #44607F;     /* texte secondaire */
+  --color-ink-faint: #A5B0C0;    /* filets fins, bordures discrètes */
+  --color-gold: #C9971B;         /* jaune moutarde : surlignage ponctuel, jamais du texte seul */
+  --color-gold-pale: #F2E5BE;    /* fond de surlignage, survols */
+  --color-madder: #8C3B2E;       /* garance : erreurs, abandons */
+
+  /* Ombres chaudes, teintées terre d'ombre : jamais de gris qui salit le crème. */
+  --shadow-card: 0 1px 2px rgb(74 52 14 / 0.10), 0 2px 8px rgb(74 52 14 / 0.08);
+  --shadow-card-hover: 0 2px 4px rgb(74 52 14 / 0.12), 0 8px 20px rgb(74 52 14 / 0.10);
+
+  /* Rayons modérés : ni angles vifs, ni pastilles (hors vraies pastilles). */
+  --radius-card: 6px;
+  --radius-chip: 4px;
+
+  /* Mouvement : courbe naturelle, 150 à 250 ms, jamais au-delà de 300. */
+  --ease-natural: cubic-bezier(0.2, 0, 0, 1);
+  --duration-fast: 150ms;
+  --duration-base: 200ms;
 }
 ```
 
-Contrastes : `ink` sur `paper` dépasse largement 4.5:1 ; `ink-soft` sur `paper` à vérifier >= 4.5:1 pour tout texte courant (sinon réserver aux libellés larges) ; `gold` est décoratif (soulignements, pastilles, fonds), jamais une couleur de texte sur crème ; `madder` sur `paper` convient au texte d'erreur.
+Contrastes vérifiés par calcul (WCAG) : minimum de la palette 5.10:1 (`ink-soft` sur `paper-deep`), tout le reste au-dessus ; `gold` est décoratif (soulignements, pastilles, fonds), jamais une couleur de texte sur crème ; `madder` sur `paper` (6.58:1) convient au texte d'erreur.
+
+### 13.1 bis Profondeur, densité, mouvement
+
+- **Cartes** : classe `.card` (surface `paper-raised`, filet fin, rayon `--radius-card`, ombre `--shadow-card`) ; `.card-interactive` ajoute le survol (ombre haute) et la pression (retombée + translation d'un pixel). Deux niveaux d'élévation, pas davantage.
+- **Bibliothèque en grille** : 2 colonnes sur mobile, 3 à 4 au-delà. La couverture domine (`aspect-ratio` 2/3 réservé, zéro saut de mise en page). Puces `.chip` de statut (à lire / en cours / lu) et de verdict (avec icône) directement sur la carte.
+- **Micro-interactions** : tout bouton a un retour de pression (`translateY(1px)`), toute transition suit `--ease-natural` entre 150 et 250 ms. `@media (prefers-reduced-motion: reduce)` neutralise animations et transitions.
+- **Squelettes** : composants `Skeleton` (lignes, carte de reco, portrait, explication) à la forme du contenu attendu, pulsation douce. Jamais un texte « chargement en cours ». Le `Spinner` ne survit que pour les progressions d'import.
+- **États vides** : chaque écran vide dit quoi faire et porte le bouton qui le fait, plus un ornement discret.
+- **Barre d'onglets** : icônes lucide au-dessus des libellés, état actif franc (fond `gold-pale` + filet `gold`), pastille de portrait armé conservée.
+- **Interdits** : transparence dépolie, dégradés, mode sombre (pour l'instant), animations qui retardent l'action, ombres grises.
 
 ### 13.2 Typographie
 
@@ -476,14 +550,29 @@ Contrastes : `ink` sur `paper` dépasse largement 4.5:1 ; `ink-soft` sur `paper`
 ### 13.3 Vocabulaire graphique
 
 - **Ornements SVG dessinés, inline, `stroke: currentColor`** : filets simples et doubles, arcs de tête d'écran, fleurons de séparation, culs-de-lampe. Aucune image de gravure raster. Composant `Ornament` à variantes.
-- Angles droits partout : aucun coin arrondi. Aucune ombre portée. Aucun dégradé. Aucun gris neutre de template.
-- Boutons : rectangulaires, filet 1 px encre, fond papier (ou encre inversée pour l'action principale), Source Sans 600, légèrement espacés ; survol fond `gold-pale` ; focus visible (liseré 2 px `gold` décalé). Cibles tactiles 44 px minimum.
+- Rayons modérés (`--radius-card`, `--radius-chip`) et ombres chaudes à deux niveaux : la règle « angles droits, aucune ombre » de la première version est levée depuis la refonte. Aucun dégradé. Aucun gris neutre de template.
+- Boutons : rectangulaires au rayon discret, filet 1 px encre, fond papier (ou encre inversée pour l'action principale), Source Sans 600, légèrement espacés ; survol fond `gold-pale` ; pression `translateY(1px)` ; focus visible (liseré 2 px `gold` décalé). Cibles tactiles 44 px minimum.
 - Espaces réservés de couverture : bloc `paper-deep`, filet, initiales du titre en Caslon, petit fleuron.
 - Sémantique et accessibilité : balises `nav`, `main`, `section`, `article` ; navigation clavier complète ; états focus/aria sur onglets, dialogues et cartes dépliables.
 
 ### 13.4 Microcopy
 
-Règles (reprises dans `CLAUDE.md`, appliquées aussi aux prompts pour les textes IA affichés) : tutoiement systématique ; aucun participe présent comme verbe ni gérondif ; aucun anglicisme à la mode ; aucun mot stéréotypé de l'IA (« allier », « sublimer », « élégant », « style ») ; guillemets français « » uniquement ; aucun tiret cadratin ; ton direct, chaleureux, franc ; humour noir permis.
+Règles (reprises dans `CLAUDE.md`, appliquées aussi aux prompts pour les textes IA affichés) : tutoiement systématique ; aucun participe présent comme verbe ni gérondif ; aucun anglicisme à la mode ; aucun mot stéréotypé de l'IA (« allier », « sublimer », « élégant », « style », « plonger », « univers », « incontournable », « pépite ») ; guillemets français « » uniquement ; aucun tiret cadratin ; aucune formule d'ouverture récurrente dans les textes IA (« Ce livre te plaira parce que » interdit) ; le nom d'aucune personnalité réelle comme modèle de voix ; ton direct, chaleureux, franc ; humour noir permis.
+
+### 13.5 Voix des explications et de la conversation : le lettré exalté
+
+La voix qui parle des livres est celle d'un passionné pour qui chaque livre est une affaire personnelle et urgente. Directives concrètes, encodées dans les prompts `explain` et `chat` (constante `VOICE_RULES`) :
+
+- Enthousiasme franc, emphase assumée. Un livre n'est jamais « intéressant » : c'est une claque, une déception, une dette.
+- Le registre monte et descend brutalement : une envolée lyrique, puis une remarque triviale qui la dégonfle.
+- La digression érudite est permise si elle retombe sur ses pattes. Une référence littéraire lâchée en passant, jamais expliquée.
+- L'autodérision équilibre l'érudition : celui qui parle sait qu'il en fait trop, et le dit parfois.
+- Tutoiement direct, parfois l'apostrophe. Il s'adresse à quelqu'un, pas à une audience.
+- Des phrases de longueur très inégale : une longue, sinueuse, qui accumule les propositions. Puis trois mots.
+- Franchise sur les défauts : si le livre est exigeant, difficile ou raté par endroits, il le dit.
+- La voix n'imite aucune personne réelle et n'en cite aucune comme modèle. Les auteurs et titres, eux, se citent librement.
+
+Anti-répétition structurel (pas un vœu, un mécanisme) : les trois dernières explications partent dans chaque payload `explain` comme contre-exemples, et l'angle d'attaque tourne à chaque note (rapprochement avec un aimé, contraste avec un abandon, le texte lui-même, le lecteur).
 
 Exemples de référence :
 
@@ -501,14 +590,17 @@ Exemples de référence :
 1. `npm run build` passe sans aucune erreur ni avertissement TypeScript.
 2. Un livre ajouté manuellement apparaît dans la bibliothèque et survit à un rechargement.
 3. Une liste sale de dix titres collée : au moins huit identifiés, les autres corrigeables avant enregistrement.
-4. Avec six livres notés, « Générer mon portrait » produit deux paragraphes cohérents qui citent les livres.
+4. Avec six livres notés, « Générer mon portrait » produit deux paragraphes cohérents qui citent les livres. Sous six, le message le dit clairement.
 5. Chaque recommandation affichée a un `workKey` Open Library valide et une couverture ou un espace réservé propre. Aucun titre inventé ne franchit l'écran.
-6. Clic sur une recommandation : explication en moins de cinq secondes ; second clic : instantané depuis le cache, zéro appel réseau.
+6. Clic sur une recommandation : explication en moins de cinq secondes ; second clic : instantané depuis le cache, zéro appel réseau. Trois explications successives ne partagent ni ouverture ni structure.
 7. Un livre rejeté disparaît et ne réapparaît dans aucune génération suivante.
-8. Le changement du curseur d'audace change visiblement la nature des recommandations suivantes.
-9. L'export produit un JSON valide ; le réimport dans un navigateur vierge restaure tout.
-10. API en erreur ou JSON malformé : message clair, app utilisable, jamais d'écran blanc.
-11. Responsive vérifié à 375 px, 768 px et 1440 px ; cibles tactiles 44 px minimum.
-12. Aucune erreur dans la console du navigateur.
+8. Un livre se supprime avec confirmation, l'annulation fonctionne pendant six secondes, la suppression survit au rechargement.
+9. Les quatre axes de personnalisation modifient visiblement les recommandations ; un axe au neutre n'apparaît pas dans le payload ; tout changement pose le badge « À rafraîchir » sans déclencher d'appel.
+10. Le fil de conversation répond, persiste au rechargement, sert du cache pour une question déjà posée, et affiche son plafond à dix messages.
+11. L'export produit un JSON valide ; le réimport dans un navigateur vierge restaure tout, fils de conversation compris.
+12. API en erreur, JSON malformé ou réponse tronquée : message spécifique au cas, app utilisable, jamais d'écran blanc.
+13. Responsive vérifié à 375 px (bibliothèque en deux colonnes sans débordement), 768 px et 1440 px ; cibles tactiles 44 px minimum.
+14. Le manifeste web est servi, l'app s'installe sur écran d'accueil sous le nom Bookiné.
+15. Aucune erreur dans la console du navigateur.
 
 Vérification obligatoire en fin de construction : lancer `npm run build`, corriger, puis tester chaque point ci-dessus et en montrer la preuve (sortie de commande, extrait de réponse API, capture d'écran). La tâche n'est pas finie tant que tout ne passe pas.
