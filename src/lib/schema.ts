@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 export type BookStatus = "to_read" | "reading" | "finished";
 export type Verdict = "loved" | "disliked" | "abandoned";
@@ -86,6 +86,25 @@ export interface ExplanationEntry {
 }
 
 export type ExplanationCache = Record<string, ExplanationEntry>;
+
+/* Fil de conversation par recommandation (clé : workKey). */
+
+export type ChatRole = "user" | "assistant";
+
+export interface ChatMessage {
+  role: ChatRole;
+  text: string;
+  at: string; // ISO 8601
+}
+
+export interface ChatThread {
+  messages: ChatMessage[];
+}
+
+export type ThreadsState = Record<string, ChatThread>;
+
+/** Plafond de messages par fil : au-delà, l'essentiel est dit. */
+export const THREAD_MAX_MESSAGES = 10;
 
 /* ------------------------------------------------------------------ */
 /* Schémas Zod : chaque clé localStorage se valide indépendamment.     */
@@ -182,6 +201,17 @@ export const cacheSchema: z.ZodType<ExplanationCache, z.ZodTypeDef, unknown> = z
   z.object({ text: z.string(), lastUsedAt: z.string().default("") }),
 );
 
+const chatMessageSchema: z.ZodType<ChatMessage, z.ZodTypeDef, unknown> = z.object({
+  role: z.enum(["user", "assistant"]),
+  text: z.string(),
+  at: z.string().default(""),
+});
+
+export const threadsSchema: z.ZodType<ThreadsState, z.ZodTypeDef, unknown> = z.record(
+  z.string(),
+  z.object({ messages: z.array(chatMessageSchema).default([]) }),
+);
+
 /* Valeurs par défaut de chaque domaine. */
 
 export const defaultMeta = (): Meta => ({
@@ -204,6 +234,8 @@ export interface ExportData {
   rejects: Rejection[];
   prefs: Prefs;
   cache: ExplanationCache;
+  threads: ThreadsState;
+  chatCache: ExplanationCache;
 }
 
 export interface ExportFile {
@@ -229,4 +261,6 @@ export const exportDataSchema: z.ZodType<ExportData, z.ZodTypeDef, unknown> = z.
   rejects: rejectsSchema.default([]),
   prefs: prefsSchema.default({}),
   cache: cacheSchema.default({}),
+  threads: threadsSchema.default({}),
+  chatCache: cacheSchema.default({}),
 });

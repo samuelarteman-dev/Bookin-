@@ -3,9 +3,15 @@ import { SCHEMA_VERSION } from "./schema";
 /**
  * Chaîne de migrations pures (SPEC §3.3).
  * `migrations[v]` transforme des données de version v en version v+1.
- * Le schéma actuel est la version 1 : la chaîne est vide, prête à grandir.
  */
-export const migrations: Record<number, (data: unknown) => unknown> = {};
+export const migrations: Record<number, (data: unknown) => unknown> = {
+  /* v1 -> v2 : fils de conversation par recommandation + cache des réponses. */
+  1: (data) => {
+    if (typeof data !== "object" || data === null || Array.isArray(data)) return data;
+    const d = data as Record<string, unknown>;
+    return { ...d, threads: d.threads ?? {}, chatCache: d.chatCache ?? {} };
+  },
+};
 
 export class FutureVersionError extends Error {
   constructor() {

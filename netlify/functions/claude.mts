@@ -1,6 +1,6 @@
 /**
  * Fonction unique /api/claude (SPEC §5).
- * Quatre actions typées : parse_import, recommend, explain, profile.
+ * Cinq actions typées : parse_import, recommend, explain, profile, chat.
  * Les prompts système, les identifiants de modèles et max_tokens vivent ici,
  * jamais côté client. La fonction refuse toute action inconnue.
  */
@@ -15,7 +15,10 @@ const MODEL_SMART = "claude-sonnet-5";
 
 const FUNCTION_TIMEOUT_MS = 8500;
 
-type ActionName = "parse_import" | "recommend" | "explain" | "profile";
+type ActionName = "parse_import" | "recommend" | "explain" | "profile" | "chat";
+
+/** Plafond de messages par fil de conversation, aligné sur le client. */
+const CHAT_MAX_HISTORY = 10;
 
 type ErrorCode =
   | "timeout"
@@ -141,6 +144,27 @@ ${STYLE_RULES}
 Format de sortie exact : {"explanation":"..."}
 ${JSON_RULE}`,
   },
+  chat: {
+    model: MODEL_FAST,
+    maxTokens: 250,
+    disableThinking: false,
+    temperature: 1.0,
+    system: `Tu tiens la conversation de Bookiné autour d'un livre recommandé. On te donne un JSON avec :
+- "book" : le livre dont on parle ;
+- "explanation" : la note de marge déjà écrite sur ce livre, ou null ;
+- "profile" : le portrait du lecteur, ou null ;
+- "history" : les échanges précédents de ce fil ;
+- "question" : la question posée.
+
+Ta tâche : réponds à la question, et à elle seule. Deux à quatre phrases, pas davantage. Concret, précis, honnête : si tu ne sais pas, dis-le franchement plutôt que d'inventer. Ne répète ni la note de marge ni tes réponses passées.
+
+${VOICE_RULES}
+
+${STYLE_RULES}
+
+Format de sortie exact : {"answer":"..."}
+${JSON_RULE}`,
+  },
   profile: {
     model: MODEL_SMART,
     maxTokens: 800,
@@ -224,6 +248,25 @@ function validPayload(action: ActionName, payload: unknown): boolean {
       );
     case "profile":
       return Array.isArray(payload.verdicts) && typeof payload.ratedCount === "number";
+    case "chat":
+      return (
+        isRecord(payload.book) &&
+        typeof payload.book.title === "string" &&
+        typeof payload.book.author === "string" &&
+        (payload.explanation === null || typeof payload.explanation === "string") &&
+        (payload.profile === null || typeof payload.profile === "string") &&
+        Array.isArray(payload.history) &&
+        payload.history.length <= CHAT_MAX_HISTORY &&
+        (payload.history as unknown[]).every(
+          (m) =>
+            isRecord(m) &&
+            (m.role === "user" || m.role === "assistant") &&
+            typeof m.text === "string",
+        ) &&
+        typeof payload.question === "string" &&
+        payload.question.trim().length > 0 &&
+        payload.question.length <= 500
+      );
   }
 }
 
@@ -332,6 +375,10 @@ function shapeResult(action: ActionName, parsed: unknown): unknown | null {
       if (typeof parsed.profile !== "string" || parsed.profile.trim().length === 0) return null;
       return { profile: parsed.profile.trim() };
     }
+    case "chat": {
+      if (typeof parsed.answer !== "string" || parsed.answer.trim().length === 0) return null;
+      return { answer: parsed.answer.trim() };
+    }
   }
 }
 
@@ -357,7 +404,8 @@ export default async (req: Request): Promise<Response> => {
     action !== "parse_import" &&
     action !== "recommend" &&
     action !== "explain" &&
-    action !== "profile"
+    action !== "profile" &&
+    action !== "chat"
   ) {
     return fail(400, "bad_request", "Action inconnue : la fonction refuse tout passe-plat.");
   }

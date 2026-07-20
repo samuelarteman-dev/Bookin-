@@ -19,6 +19,7 @@ import type {
   Audacity,
   Book,
   BookStatus,
+  ChatMessage,
   ExplanationCache,
   ExportData,
   ExportFile,
@@ -31,6 +32,7 @@ import type {
   RecoStatus,
   RecsState,
   Rejection,
+  ThreadsState,
   Verdict,
 } from "../lib/schema";
 import {
@@ -47,10 +49,13 @@ import {
   recsSchema,
   rejectsSchema,
   SCHEMA_VERSION,
+  THREAD_MAX_MESSAGES,
+  threadsSchema,
 } from "../lib/schema";
 import {
   capCache,
   capFeed,
+  capThreads,
   KEYS,
   readKey,
   safeSet,
@@ -59,10 +64,11 @@ import {
 } from "../lib/storage";
 import { FutureVersionError, migrate } from "../lib/migrate";
 import { fnv1a } from "../lib/fingerprint";
-import { titleAuthorKey } from "../lib/normalize";
+import { norm, titleAuthorKey } from "../lib/normalize";
 import {
   callClaude,
   ClaudeError,
+  type ChatResult,
   type ClaudeAction,
   type ClaudeErrorCode,
   type ExplainResult,
@@ -98,6 +104,8 @@ export interface AppState {
   rejects: Rejection[];
   prefs: Prefs;
   cache: ExplanationCache;
+  threads: ThreadsState;
+  chatCache: ExplanationCache;
   /* volatile, jamais persisté */
   online: boolean;
   storageFull: boolean;
@@ -105,20 +113,26 @@ export interface AppState {
   rateLimitedUntil: number | null;
 }
 
+function readDomains(rawMeta: Meta): ExportData {
+  return {
+    meta: rawMeta,
+    library: readKey(KEYS.library, librarySchema, () => []),
+    profile: readKey(KEYS.profile, profileSchema, () => null),
+    recs: readKey(KEYS.recs, recsSchema, defaultRecs),
+    feed: readKey(KEYS.feed, feedSchema, () => []),
+    rejects: readKey(KEYS.rejects, rejectsSchema, () => []),
+    prefs: readKey(KEYS.prefs, prefsSchema, () => ({ audacity: "balanced" })),
+    cache: readKey(KEYS.cache, cacheSchema, () => ({})),
+    threads: readKey(KEYS.threads, threadsSchema, () => ({})),
+    chatCache: readKey(KEYS.chatCache, cacheSchema, () => ({})),
+  };
+}
+
 function loadAll(): AppState {
   const rawMeta = readKey(KEYS.meta, metaSchema, defaultMeta);
   if (rawMeta.schemaVersion < SCHEMA_VERSION) {
     /* Migration globale : on assemble, on migre, on revalide, on réécrit. */
-    const assembled: ExportData = {
-      meta: rawMeta,
-      library: readKey(KEYS.library, librarySchema, () => []),
-      profile: readKey(KEYS.profile, profileSchema, () => null),
-      recs: readKey(KEYS.recs, recsSchema, defaultRecs),
-      feed: readKey(KEYS.feed, feedSchema, () => []),
-      rejects: readKey(KEYS.rejects, rejectsSchema, () => []),
-      prefs: readKey(KEYS.prefs, prefsSchema, () => ({ audacity: "balanced" })),
-      cache: readKey(KEYS.cache, cacheSchema, () => ({})),
-    };
+    const assembled = readDomains(rawMeta);
     const migrated = exportDataSchema.parse(migrate(assembled, rawMeta.schemaVersion));
     migrated.meta.schemaVersion = SCHEMA_VERSION;
     safeSet(KEYS.meta, migrated.meta);
@@ -129,6 +143,8 @@ function loadAll(): AppState {
     safeSet(KEYS.rejects, migrated.rejects);
     safeSet(KEYS.prefs, migrated.prefs);
     safeSet(KEYS.cache, migrated.cache);
+    safeSet(KEYS.threads, migrated.threads);
+    safeSet(KEYS.chatCache, migrated.chatCache);
     return {
       ...migrated,
       online: typeof navigator === "undefined" ? true : navigator.onLine,
@@ -138,14 +154,7 @@ function loadAll(): AppState {
     };
   }
   return {
-    meta: rawMeta,
-    library: readKey(KEYS.library, librarySchema, () => []),
-    profile: readKey(KEYS.profile, profileSchema, () => null),
-    recs: readKey(KEYS.recs, recsSchema, defaultRecs),
-    feed: readKey(KEYS.feed, feedSchema, () => []),
-    rejects: readKey(KEYS.rejects, rejectsSchema, () => []),
-    prefs: readKey(KEYS.prefs, prefsSchema, () => ({ audacity: "balanced" })),
-    cache: readKey(KEYS.cache, cacheSchema, () => ({})),
+    ...readDomains(rawMeta),
     online: typeof navigator === "undefined" ? true : navigator.onLine,
     storageFull: false,
     aiBusy: {},
@@ -172,12 +181,14 @@ type ReducerAction =
   | { type: "SET_PROFILE_AUTO_TRIED"; count: number }
   | { type: "CACHE_EXPLANATION"; key: string; text: string; at: string }
   | { type: "TOUCH_EXPLANATION"; key: string; at: string }
+  | { type: "ADD_CHAT_EXCHANGE"; workKey: string; messages: ChatMessage[] }
+  | { type: "CACHE_CHAT"; key: string; text: string; at: string }
   | { type: "SET_ONLINE"; online: boolean }
   | { type: "SET_STORAGE_FULL"; full: boolean }
   | { type: "SET_AI_BUSY"; action: ClaudeAction; busy: boolean }
   | { type: "SET_RATE_LIMITED_UNTIL"; until: number | null }
   | { type: "REPLACE_ALL"; data: ExportData }
-  | { type: "SYNC_EVICTED"; cache: ExplanationCache; feed: RecoBatch[] };
+  | { type: "SYNC_EVICTED"; cache: ExplanationCache; chatCache: ExplanationCache; feed: RecoBatch[] };
 
 function archiveBatch(batch: RecoBatch): RecoBatch {
   return {
@@ -208,18 +219,36 @@ function reducer(state: AppState, action: ReducerAction): AppState {
       const book = state.library.find((b) => b.id === action.id);
       if (!book) return state;
       const library = state.library.filter((b) => b.id !== action.id);
-      /* Cascade : les explications en cache de ce livre partent avec lui. */
+      /* Cascade : explications, fil de conversation et réponses en cache
+       * de ce livre partent avec lui. */
       let cache = state.cache;
+      let chatCache = state.chatCache;
+      let threads = state.threads;
       const workKey = book.ol?.workKey;
       if (workKey) {
         const prefix = `${workKey}|`;
-        const orphans = Object.keys(cache).filter((k) => k.startsWith(prefix));
-        if (orphans.length > 0) {
-          cache = { ...cache };
-          for (const k of orphans) delete cache[k];
+        const dropByPrefix = (record: ExplanationCache): ExplanationCache => {
+          const orphans = Object.keys(record).filter((k) => k.startsWith(prefix));
+          if (orphans.length === 0) return record;
+          const next = { ...record };
+          for (const k of orphans) delete next[k];
+          return next;
+        };
+        cache = dropByPrefix(cache);
+        chatCache = dropByPrefix(chatCache);
+        if (threads[workKey]) {
+          threads = { ...threads };
+          delete threads[workKey];
         }
       }
-      return { ...state, library, cache, meta: bumpSignal(state.meta, action.signalDelta) };
+      return {
+        ...state,
+        library,
+        cache,
+        chatCache,
+        threads,
+        meta: bumpSignal(state.meta, action.signalDelta),
+      };
     }
     case "RESTORE_BOOK": {
       const library = state.library.slice();
@@ -289,6 +318,23 @@ function reducer(state: AppState, action: ReducerAction): AppState {
         cache: { ...state.cache, [action.key]: { ...entry, lastUsedAt: action.at } },
       };
     }
+    case "ADD_CHAT_EXCHANGE": {
+      const thread = state.threads[action.workKey] ?? { messages: [] };
+      if (thread.messages.length >= THREAD_MAX_MESSAGES) return state;
+      const messages = [...thread.messages, ...action.messages].slice(0, THREAD_MAX_MESSAGES);
+      return {
+        ...state,
+        threads: capThreads({ ...state.threads, [action.workKey]: { messages } }),
+      };
+    }
+    case "CACHE_CHAT":
+      return {
+        ...state,
+        chatCache: capCache({
+          ...state.chatCache,
+          [action.key]: { text: action.text, lastUsedAt: action.at },
+        }),
+      };
     case "SET_ONLINE":
       if (state.online === action.online) return state;
       return { ...state, online: action.online };
@@ -310,9 +356,11 @@ function reducer(state: AppState, action: ReducerAction): AppState {
         rejects: action.data.rejects,
         prefs: action.data.prefs,
         cache: action.data.cache,
+        threads: action.data.threads,
+        chatCache: action.data.chatCache,
       };
     case "SYNC_EVICTED":
-      return { ...state, cache: action.cache, feed: action.feed };
+      return { ...state, cache: action.cache, chatCache: action.chatCache, feed: action.feed };
     default:
       return state;
   }
@@ -370,6 +418,12 @@ interface StoreActions {
   closeContextual(): void;
   explain(reco: { workKey: string; title: string; author: string }): Promise<ExplainOutcome>;
   cachedExplanation(workKey: string): string | null;
+  askBook(input: {
+    workKey: string;
+    title: string;
+    author: string;
+    question: string;
+  }): Promise<ExplainOutcome>;
   generateProfile(kind: "manual" | "auto"): Promise<ActionResult>;
   parseImportPacket(raw: string): Promise<ParseOutcome>;
   addRecoToLibrary(kind: "main" | "contextual", recoId: string): void;
@@ -431,6 +485,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (state.rejects !== prev.rejects) safeSet(KEYS.rejects, state.rejects);
     if (state.prefs !== prev.prefs) safeSet(KEYS.prefs, state.prefs);
     if (state.cache !== prev.cache) safeSet(KEYS.cache, state.cache);
+    if (state.threads !== prev.threads) safeSet(KEYS.threads, state.threads);
+    if (state.chatCache !== prev.chatCache) safeSet(KEYS.chatCache, state.chatCache);
     prevRef.current = state;
   }, [state]);
 
@@ -453,6 +509,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       dispatch({
         type: "SYNC_EVICTED",
         cache: readKey(KEYS.cache, cacheSchema, () => ({})),
+        chatCache: readKey(KEYS.chatCache, cacheSchema, () => ({})),
         feed: readKey(KEYS.feed, feedSchema, () => []),
       });
     });
@@ -759,6 +816,66 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }
       },
 
+      async askBook({ workKey, title, author, question }) {
+        const s = get();
+        const q = question.trim();
+        if (!q) return { ok: false, code: "guard" };
+        const thread = s.threads[workKey] ?? { messages: [] };
+        /* Plafond : la question et sa réponse doivent tenir dans le fil. */
+        if (thread.messages.length > THREAD_MAX_MESSAGES - 2) {
+          return { ok: false, code: "guard" };
+        }
+        const now = () => new Date().toISOString();
+        const cacheKey = `${workKey}|${fnv1a(norm(q))}`;
+        const hit = s.chatCache[cacheKey];
+        if (hit) {
+          /* Question déjà posée sur ce livre : réponse servie du cache, zéro appel. */
+          dispatch({
+            type: "ADD_CHAT_EXCHANGE",
+            workKey,
+            messages: [
+              { role: "user", text: q, at: now() },
+              { role: "assistant", text: hit.text, at: now() },
+            ],
+          });
+          return { ok: true, text: hit.text };
+        }
+        if (!aiAllowed() || s.aiBusy.chat) return { ok: false, code: "guard" };
+        setBusy("chat", true);
+        try {
+          /* Contexte minimal : le livre, sa note de marge, le portrait, le fil.
+           * Jamais la bibliothèque entière (SPEC §5.5). */
+          const explanation =
+            s.cache[explanationCacheKey(workKey, s.profile, s.library)]?.text ??
+            Object.entries(s.cache).find(([k]) => k.startsWith(`${workKey}|`))?.[1].text ??
+            null;
+          const payload = {
+            book: { title, author },
+            explanation,
+            profile: s.profile ? s.profile.text : null,
+            history: thread.messages.map((m) => ({ role: m.role, text: m.text })),
+            question: q,
+          };
+          const data = await callClaude<ChatResult>("chat", payload);
+          noteOnline(true);
+          const text = (data.answer ?? "").trim();
+          dispatch({
+            type: "ADD_CHAT_EXCHANGE",
+            workKey,
+            messages: [
+              { role: "user", text: q, at: now() },
+              { role: "assistant", text, at: now() },
+            ],
+          });
+          dispatch({ type: "CACHE_CHAT", key: cacheKey, text, at: now() });
+          return { ok: true, text };
+        } catch (e) {
+          return failFrom(e);
+        } finally {
+          setBusy("chat", false);
+        }
+      },
+
       async generateProfile(kind) {
         const s = get();
         const rated = ratedCount(s.library);
@@ -871,6 +988,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             rejects: s.rejects,
             prefs: s.prefs,
             cache: s.cache,
+            threads: s.threads,
+            chatCache: s.chatCache,
           },
         };
         return file;

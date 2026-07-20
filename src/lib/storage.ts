@@ -1,8 +1,10 @@
 import type { ZodType, ZodTypeDef } from "zod";
-import type { ExplanationCache, RecoBatch } from "./schema";
+import type { ExplanationCache, RecoBatch, ThreadsState } from "./schema";
 import { cacheSchema, feedSchema } from "./schema";
 
-/** Clés localStorage séparées par domaine (SPEC §3.1). */
+/** Clés localStorage séparées par domaine (SPEC §3.1).
+ * Préfixe historique « margin. » conservé : le renommer détruirait les
+ * données existantes. */
 export const KEYS = {
   meta: "margin.meta",
   library: "margin.library",
@@ -12,6 +14,8 @@ export const KEYS = {
   rejects: "margin.rejects",
   prefs: "margin.prefs",
   cache: "margin.cache.explanations",
+  threads: "margin.threads",
+  chatCache: "margin.cache.chat",
 } as const;
 
 export type StorageKey = (typeof KEYS)[keyof typeof KEYS];
@@ -20,6 +24,7 @@ export type StorageKey = (typeof KEYS)[keyof typeof KEYS];
 export const CACHE_MAX_ENTRIES = 200;
 export const FEED_MAX_ITEMS = 300;
 export const FEED_KEEP_ON_QUOTA = 20;
+export const THREADS_MAX = 30;
 
 let storageFullListener: (() => void) | null = null;
 let evictionListener: (() => void) | null = null;
@@ -80,9 +85,9 @@ function rawSet(key: StorageKey, serialized: string): void {
   localStorage.setItem(key, serialized);
 }
 
-/** Purge la moitié la plus ancienne du cache d'explications (par lastUsedAt). */
-function purgeHalfCache(): void {
-  const cache = readKey(KEYS.cache, cacheSchema, () => ({}) as ExplanationCache);
+/** Purge la moitié la plus ancienne d'un cache texte (par lastUsedAt). */
+function purgeHalfCacheAt(key: StorageKey): void {
+  const cache = readKey(key, cacheSchema, () => ({}) as ExplanationCache);
   const entries = Object.entries(cache).sort((a, b) =>
     a[1].lastUsedAt.localeCompare(b[1].lastUsedAt),
   );
@@ -90,14 +95,19 @@ function purgeHalfCache(): void {
   const next: ExplanationCache = {};
   for (const [k, v] of keep) next[k] = v;
   try {
-    rawSet(KEYS.cache, JSON.stringify(next));
+    rawSet(key, JSON.stringify(next));
   } catch {
     try {
-      rawSet(KEYS.cache, "{}");
+      rawSet(key, "{}");
     } catch {
       /* rien de plus à tenter ici */
     }
   }
+}
+
+function purgeHalfCache(): void {
+  purgeHalfCacheAt(KEYS.cache);
+  purgeHalfCacheAt(KEYS.chatCache);
 }
 
 /** Ne garde que les lots du fil les plus récents (le fil est rangé du plus récent au plus ancien). */
@@ -159,6 +169,18 @@ export function capCache(cache: ExplanationCache): ExplanationCache {
   entries.sort((a, b) => b[1].lastUsedAt.localeCompare(a[1].lastUsedAt));
   const next: ExplanationCache = {};
   for (const [k, v] of entries.slice(0, CACHE_MAX_ENTRIES)) next[k] = v;
+  return next;
+}
+
+/** Plafond permanent des fils de conversation : 30, éviction par dernier message. */
+export function capThreads(threads: ThreadsState): ThreadsState {
+  const entries = Object.entries(threads);
+  if (entries.length <= THREADS_MAX) return threads;
+  const lastAt = (t: ThreadsState[string]): string =>
+    t.messages.length > 0 ? t.messages[t.messages.length - 1].at : "";
+  entries.sort((a, b) => lastAt(b[1]).localeCompare(lastAt(a[1])));
+  const next: ThreadsState = {};
+  for (const [k, v] of entries.slice(0, THREADS_MAX)) next[k] = v;
   return next;
 }
 

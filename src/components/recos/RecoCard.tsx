@@ -6,6 +6,7 @@ import { Cover } from "../ui/Cover";
 import { ExplanationSkeleton } from "../ui/Skeleton";
 import { ErrorNotice } from "../ui/ErrorNotice";
 import { Badge } from "../library/BookCard";
+import { ChatThread } from "./ChatThread";
 
 interface RecoCardProps {
   kind: "main" | "contextual";
@@ -89,7 +90,10 @@ export function RecoCard({ kind, reco }: RecoCardProps) {
             ) : null}
 
             {exp.status === "done" ? (
-              <p className="m-0 prose-measure text-[0.95rem]">{exp.text}</p>
+              <>
+                <p className="m-0 prose-measure text-[0.95rem]">{exp.text}</p>
+                <ChatThread workKey={reco.ol.workKey} title={reco.title} author={reco.author} />
+              </>
             ) : null}
 
             {exp.status === "idle" ? (

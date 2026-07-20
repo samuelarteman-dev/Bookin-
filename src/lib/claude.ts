@@ -4,7 +4,7 @@
  * ciblé sur bad_json avec retryHint, erreurs typées remontées au store.
  */
 
-export type ClaudeAction = "parse_import" | "recommend" | "explain" | "profile";
+export type ClaudeAction = "parse_import" | "recommend" | "explain" | "profile" | "chat";
 
 export type ClaudeErrorCode =
   | "offline"
@@ -41,6 +41,10 @@ export interface ExplainResult {
 
 export interface ProfileResult {
   profile: string;
+}
+
+export interface ChatResult {
+  answer: string;
 }
 
 const CLIENT_TIMEOUT_MS = 12_000;

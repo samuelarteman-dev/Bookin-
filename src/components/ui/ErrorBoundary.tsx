@@ -12,6 +12,7 @@ import {
   recsSchema,
   rejectsSchema,
   SCHEMA_VERSION,
+  threadsSchema,
 } from "../../lib/schema";
 import { KEYS, readKey } from "../../lib/storage";
 
@@ -47,6 +48,8 @@ function rescueExport(): void {
       rejects: readKey(KEYS.rejects, rejectsSchema, () => []),
       prefs: readKey(KEYS.prefs, prefsSchema, () => ({ audacity: "balanced" })),
       cache: readKey(KEYS.cache, cacheSchema, () => ({})),
+      threads: readKey(KEYS.threads, threadsSchema, () => ({})),
+      chatCache: readKey(KEYS.chatCache, cacheSchema, () => ({})),
     },
   };
   downloadJson(exportFileName(), file);
