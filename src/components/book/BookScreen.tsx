@@ -2,6 +2,7 @@ import { Link, useParams } from "react-router-dom";
 import { useAppState } from "../../state/store";
 import { olWorkUrl } from "../../lib/openLibrary";
 import { formatDate } from "../../lib/labels";
+import { usePageTitle } from "../../lib/usePageTitle";
 import type { BookOrigin } from "../../lib/schema";
 import { Cover } from "../ui/Cover";
 import { Ornament } from "../ui/Ornament";
@@ -19,6 +20,7 @@ export function BookScreen() {
   const { id } = useParams<{ id: string }>();
   const { library } = useAppState();
   const book = library.find((b) => b.id === id);
+  usePageTitle(book ? book.title : "Livre introuvable");
 
   if (!book) {
     return (

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useActions, useAppState } from "../../state/store";
 import { norm } from "../../lib/normalize";
+import { usePageTitle } from "../../lib/usePageTitle";
 import type { Book } from "../../lib/schema";
 import { Ornament } from "../ui/Ornament";
 import { UndoBar } from "../ui/UndoBar";
@@ -17,6 +18,7 @@ const UNDO_WINDOW_MS = 6000;
 
 /** Bibliothèque (accueil) : livres filtrables, ajout, suppression, import en vrac (SPEC §4). */
 export function LibraryScreen() {
+  usePageTitle("Bibliothèque");
   const { library } = useAppState();
   const actions = useActions();
   const [view, setView] = useState<View>("list");

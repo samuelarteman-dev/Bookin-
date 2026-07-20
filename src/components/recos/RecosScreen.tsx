@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useActions, useAppState, useNow, type FailureCode } from "../../state/store";
 import { isMainStale, mainCooldownRemaining } from "../../lib/selectors";
+import { usePageTitle } from "../../lib/usePageTitle";
 import { failureDisplay, formatDate, AUDACITY_LABELS } from "../../lib/labels";
 import { Ornament } from "../ui/Ornament";
 import { RecoListSkeleton } from "../ui/Skeleton";
@@ -14,6 +15,7 @@ type Tab = "today" | "feed";
 
 /** Recommandations : segment « Aujourd'hui / Fil » (SPEC §4 et §8.2). */
 export function RecosScreen() {
+  usePageTitle("Recommandations");
   const state = useAppState();
   const actions = useActions();
   const now = useNow();

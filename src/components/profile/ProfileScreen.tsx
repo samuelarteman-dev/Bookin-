@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useActions, useAppState, type FailureCode } from "../../state/store";
 import { isProfileArmed, ratedCount } from "../../lib/selectors";
+import { usePageTitle } from "../../lib/usePageTitle";
 import { Ornament } from "../ui/Ornament";
 import { PortraitBlock } from "./PortraitBlock";
 import { PersonalizationPanel } from "./PersonalizationPanel";
@@ -14,6 +15,7 @@ import { ExportImport } from "./ExportImport";
  * cet écran, une seule fois par franchissement (SPEC §8.5).
  */
 export function ProfileScreen() {
+  usePageTitle("Profil");
   const state = useAppState();
   const actions = useActions();
   const [loading, setLoading] = useState(false);
