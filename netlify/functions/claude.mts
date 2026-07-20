@@ -13,7 +13,10 @@ import Anthropic from "@anthropic-ai/sdk";
 const MODEL_FAST = "claude-haiku-4-5";
 const MODEL_SMART = "claude-sonnet-5";
 
-const FUNCTION_TIMEOUT_MS = 8500;
+/* 11 s : sous les 12 s du client. La réponse part en flux (espaces
+ * d'entretien puis JSON), ce qui soustrait la fonction au couperet des
+ * fonctions synchrones Netlify (~10 s) pendant que le modèle écrit. */
+const FUNCTION_TIMEOUT_MS = 11_000;
 
 type ActionName = "parse_import" | "recommend" | "explain" | "profile" | "chat";
 
@@ -208,10 +211,6 @@ function jsonResponse(status: number, body: unknown): Response {
   });
 }
 
-function ok(data: unknown): Response {
-  return jsonResponse(200, { ok: true, data });
-}
-
 function fail(status: number, code: ErrorCode, message: string): Response {
   return jsonResponse(status, { ok: false, error: { code, message } });
 }
@@ -337,6 +336,15 @@ function repairJsonControlChars(text: string): string {
   return out;
 }
 
+/**
+ * Assainissement typographique des textes destinés à l'affichage : le prompt
+ * interdit le tiret cadratin mais le modèle en glisse parfois un. Réparation
+ * déterministe, la virgule tient le rôle du tiret dans presque tous les cas.
+ */
+function cleanTypography(text: string): string {
+  return text.replace(/\s*[—–]\s*/g, ", ").trim();
+}
+
 /** Valide la forme minimale et renvoie la donnée nettoyée, ou null si inexploitable. */
 function shapeResult(action: ActionName, parsed: unknown): unknown | null {
   if (!isRecord(parsed)) return null;
@@ -380,15 +388,15 @@ function shapeResult(action: ActionName, parsed: unknown): unknown | null {
       if (typeof parsed.explanation !== "string" || parsed.explanation.trim().length === 0) {
         return null;
       }
-      return { explanation: parsed.explanation.trim() };
+      return { explanation: cleanTypography(parsed.explanation) };
     }
     case "profile": {
       if (typeof parsed.profile !== "string" || parsed.profile.trim().length === 0) return null;
-      return { profile: parsed.profile.trim() };
+      return { profile: cleanTypography(parsed.profile) };
     }
     case "chat": {
       if (typeof parsed.answer !== "string" || parsed.answer.trim().length === 0) return null;
-      return { answer: parsed.answer.trim() };
+      return { answer: cleanTypography(parsed.answer) };
     }
   }
 }
@@ -433,6 +441,54 @@ export default async (req: Request): Promise<Response> => {
     });
   }
 
+  /* Réponse en flux : un espace part tout de suite puis toutes les secondes
+   * (préfixe invisible pour JSON.parse), le JSON final clôt le flux. La
+   * fonction échappe ainsi au couperet synchrone pendant que le modèle
+   * écrit, dans la limite du budget SDK de 11 s. */
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(encoder.encode(" "));
+      const keepalive = setInterval(() => {
+        try {
+          controller.enqueue(encoder.encode(" "));
+        } catch {
+          clearInterval(keepalive);
+        }
+      }, 1000);
+      void runAction(action, body.payload, retryHint, apiKey)
+        .then((result) => {
+          clearInterval(keepalive);
+          controller.enqueue(encoder.encode(JSON.stringify(result)));
+          controller.close();
+        })
+        .catch(() => {
+          clearInterval(keepalive);
+          controller.enqueue(
+            encoder.encode(
+              JSON.stringify({
+                ok: false,
+                error: { code: "upstream", message: "Erreur inattendue côté fonction." },
+              }),
+            ),
+          );
+          controller.close();
+        });
+    },
+  });
+  return new Response(stream, {
+    status: 200,
+    headers: { "content-type": "application/json; charset=utf-8" },
+  });
+};
+
+/** Exécute l'action et renvoie le corps de réponse (ok ou erreur normalisée). */
+async function runAction(
+  action: ActionName,
+  payload: unknown,
+  retryHint: boolean,
+  apiKey: string,
+): Promise<unknown> {
   const config = CONFIGS[action];
   const client = new Anthropic({
     apiKey,
@@ -441,7 +497,7 @@ export default async (req: Request): Promise<Response> => {
   });
 
   /* LOG TEMPORAIRE DIAGNOSTIC (chantier 1) — à retirer après. */
-  const diagPayloadBytes = JSON.stringify(body.payload).length;
+  const diagPayloadBytes = JSON.stringify(payload).length;
   console.log(`[diag] action=${action} payloadBytes=${diagPayloadBytes} retryHint=${retryHint}`);
   const diagT0 = Date.now();
 
@@ -454,7 +510,7 @@ export default async (req: Request): Promise<Response> => {
       system: retryHint ? config.system + RETRY_HINT : config.system,
       ...(config.disableThinking ? { thinking: { type: "disabled" as const } } : {}),
       ...(config.temperature !== undefined ? { temperature: config.temperature } : {}),
-      messages: [{ role: "user", content: JSON.stringify(body.payload) }],
+      messages: [{ role: "user", content: JSON.stringify(payload) }],
     });
     raw = message.content
       .filter((block): block is Anthropic.TextBlock => block.type === "text")
@@ -474,25 +530,19 @@ export default async (req: Request): Promise<Response> => {
       } status=${(e as { status?: number })?.status} msg=${(e as Error)?.message?.slice(0, 200)}`,
     );
     if (e instanceof Anthropic.APIConnectionTimeoutError) {
-      return jsonResponse(200, {
+      return {
         ok: false,
-        error: { code: "timeout", message: "L'appel au modèle a dépassé 8,5 secondes." },
-      });
+        error: { code: "timeout", message: "L'appel au modèle a dépassé le délai de la fonction." },
+      };
     }
     if (e instanceof Anthropic.APIError) {
       const status = typeof e.status === "number" ? e.status : 0;
       let code: ErrorCode = "upstream";
       if (status === 401 || status === 403) code = "auth";
       else if (status === 429) code = "rate_limited";
-      return jsonResponse(200, {
-        ok: false,
-        error: { code, message: `Erreur Anthropic (${status || "connexion"}).` },
-      });
+      return { ok: false, error: { code, message: `Erreur Anthropic (${status || "connexion"}).` } };
     }
-    return jsonResponse(200, {
-      ok: false,
-      error: { code: "upstream", message: "Erreur inattendue côté fonction." },
-    });
+    return { ok: false, error: { code: "upstream", message: "Erreur inattendue côté fonction." } };
   }
 
   /* JSON strict : retrait des clôtures éventuelles puis parse. En cas de JSON
@@ -511,26 +561,26 @@ export default async (req: Request): Promise<Response> => {
         `[diag] action=${action} JSON.parse a échoué : ${(e as Error).message?.slice(0, 200)} stop=${stopReason}`,
       );
       if (stopReason === "max_tokens") {
-        return jsonResponse(200, {
+        return {
           ok: false,
           error: {
             code: "truncated",
             message: "Réponse coupée par la limite de longueur avant la fin du JSON.",
           },
-        });
+        };
       }
-      return jsonResponse(200, {
+      return {
         ok: false,
         error: { code: "bad_json", message: "Le modèle n'a pas renvoyé un JSON exploitable." },
-      });
+      };
     }
   }
   const shaped = shapeResult(action, parsed);
   if (shaped === null) {
-    return jsonResponse(200, {
+    return {
       ok: false,
       error: { code: "bad_json", message: "Le JSON du modèle n'a pas la forme attendue." },
-    });
+    };
   }
-  return ok(shaped);
-};
+  return { ok: true, data: shaped };
+}
