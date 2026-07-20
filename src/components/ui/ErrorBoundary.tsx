@@ -29,7 +29,7 @@ export function downloadJson(filename: string, payload: unknown): void {
 }
 
 export function exportFileName(): string {
-  return `margin-export-${new Date().toISOString().slice(0, 10)}.json`;
+  return `bookine-export-${new Date().toISOString().slice(0, 10)}.json`;
 }
 
 /** Export de secours : lit directement le localStorage, sans passer par le store. */
@@ -72,7 +72,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   }
 
   componentDidCatch(error: Error, info: ErrorInfo): void {
-    console.warn("Margin : erreur capturée par la frontière racine.", error, info);
+    console.warn("Bookiné : erreur capturée par la frontière racine.", error, info);
   }
 
   render() {
@@ -80,7 +80,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     return (
       <main className="min-h-dvh bg-paper text-ink flex items-center justify-center p-6">
         <div className="max-w-md w-full border border-ink p-6 flex flex-col gap-4">
-          <p className="overline m-0">Margin</p>
+          <p className="overline m-0">Bookiné</p>
           <h1 className="font-serif text-2xl m-0">Quelque chose s'est cassé.</h1>
           <p className="m-0 leading-relaxed">
             Tes données sont intactes. Recharge la page. Si tu veux ceinture et bretelles,

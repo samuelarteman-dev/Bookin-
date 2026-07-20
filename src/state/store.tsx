@@ -1,5 +1,5 @@
 /**
- * Store de Margin : contexte React + reducer + persistance par domaine.
+ * Store de Bookiné : contexte React + reducer + persistance par domaine.
  * Toute écriture passe par storage.safeSet ; chaque domaine se lit et se
  * valide indépendamment ; les actions IA portent verrous, retry ciblé,
  * gel 60 s sur 429 et bascule hors ligne.
@@ -834,7 +834,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }
         const envelope = exportEnvelopeSchema.safeParse(raw);
         if (!envelope.success) {
-          return { ok: false, message: "Ce fichier ne ressemble pas à un export Margin." };
+          return { ok: false, message: "Ce fichier ne ressemble pas à un export Bookiné." };
         }
         let migrated: unknown;
         try {

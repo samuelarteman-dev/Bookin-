@@ -59,7 +59,7 @@ export function RecosScreen() {
   return (
     <div className="flex flex-col gap-5">
       <header className="pt-6 text-center flex flex-col items-center gap-1.5">
-        <p className="overline m-0">Margin</p>
+        <p className="overline m-0">Bookiné</p>
         <h1 className="font-serif text-3xl m-0">Recommandations</h1>
         <Ornament variant="arc" className="w-60 h-7 text-ink" />
       </header>

@@ -9,7 +9,7 @@ export const migrations: Record<number, (data: unknown) => unknown> = {};
 
 export class FutureVersionError extends Error {
   constructor() {
-    super("Cet export vient d'une version plus récente de Margin.");
+    super("Cet export vient d'une version plus récente de Bookiné.");
     this.name = "FutureVersionError";
   }
 }

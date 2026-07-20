@@ -49,7 +49,7 @@ const CONFIGS: Record<ActionName, ActionConfig> = {
     model: MODEL_FAST,
     maxTokens: 1500,
     disableThinking: false,
-    system: `Tu es l'assistant d'import de Margin, une app personnelle de suivi de lecture. On te colle un texte brut : une liste de livres dans un format quelconque (sauts de ligne, virgules, points-virgules, tirets, numérotation, auteur collé au titre, casse aberrante, fautes de frappe).
+    system: `Tu es l'assistant d'import de Bookiné, une app personnelle de suivi de lecture. On te colle un texte brut : une liste de livres dans un format quelconque (sauts de ligne, virgules, points-virgules, tirets, numérotation, auteur collé au titre, casse aberrante, fautes de frappe).
 
 Ta tâche : extraire les livres de ce texte.
 
@@ -69,7 +69,7 @@ ${JSON_RULE}`,
     model: MODEL_SMART,
     maxTokens: 1200,
     disableThinking: true,
-    system: `Tu es le moteur de recommandation de Margin, une app personnelle de suivi de lecture. On te donne un JSON avec :
+    system: `Tu es le moteur de recommandation de Bookiné, une app personnelle de suivi de lecture. On te donne un JSON avec :
 - "profile" : le portrait du lecteur, ou null ;
 - "recentVerdicts" : ses derniers verdicts (aimé, pas aimé, abandonné), parfois avec une note « pourquoi » et une page d'abandon, injectées telles quelles ;
 - "rejections" : les livres qu'il a refusés, parfois avec une raison ;
@@ -101,7 +101,7 @@ ${JSON_RULE}`,
     model: MODEL_FAST,
     maxTokens: 250,
     disableThinking: false,
-    system: `Tu écris la note de marge de Margin : pourquoi ce livre précis peut plaire à cette personne précise. On te donne un JSON avec :
+    system: `Tu écris la note de marge de Bookiné : pourquoi ce livre précis peut plaire à cette personne précise. On te donne un JSON avec :
 - "book" : le titre et l'auteur du livre recommandé ;
 - "profile" : le portrait du lecteur, ou null ;
 - "fallbackVerdicts" : la liste compacte de ses verdicts, seulement quand aucun portrait n'existe.
@@ -119,7 +119,7 @@ ${JSON_RULE}`,
     model: MODEL_SMART,
     maxTokens: 800,
     disableThinking: true,
-    system: `Tu écris le portrait de lecteur de Margin. On te donne un JSON avec :
+    system: `Tu écris le portrait de lecteur de Bookiné. On te donne un JSON avec :
 - "verdicts" : tous les verdicts de la personne (aimé, pas aimé, abandonné), parfois avec une note « pourquoi » et une page d'abandon ;
 - "ratedCount" : le nombre de livres notés.
 

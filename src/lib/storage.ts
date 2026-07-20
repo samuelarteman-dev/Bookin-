@@ -65,7 +65,7 @@ export function readKey<T>(
     const parsed: unknown = JSON.parse(raw);
     return schema.parse(parsed);
   } catch (e) {
-    console.warn(`Margin : clé « ${key} » corrompue, réinitialisée à sa valeur par défaut.`, e);
+    console.warn(`Bookiné : clé « ${key} » corrompue, réinitialisée à sa valeur par défaut.`, e);
     const def = fallback();
     try {
       localStorage.setItem(key, JSON.stringify(def));
@@ -128,7 +128,7 @@ export function safeSet(key: StorageKey, value: unknown): boolean {
     return true;
   } catch (e) {
     if (!isQuotaError(e)) {
-      console.warn(`Margin : écriture impossible pour « ${key} ».`, e);
+      console.warn(`Bookiné : écriture impossible pour « ${key} ».`, e);
       return false;
     }
   }

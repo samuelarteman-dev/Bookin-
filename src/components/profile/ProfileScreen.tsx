@@ -45,7 +45,7 @@ export function ProfileScreen() {
   return (
     <div className="flex flex-col gap-6">
       <header className="pt-6 text-center flex flex-col items-center gap-1.5">
-        <p className="overline m-0">Margin</p>
+        <p className="overline m-0">Bookiné</p>
         <h1 className="font-serif text-3xl m-0">Profil</h1>
         <Ornament variant="arc" className="w-60 h-7 text-ink" />
       </header>
