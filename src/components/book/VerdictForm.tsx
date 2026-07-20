@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { Book, BookStatus, Verdict } from "../../lib/schema";
 import { STATUS_LABELS, VERDICT_LABELS } from "../../lib/labels";
 import { useActions } from "../../state/store";
+import { VerdictIcon } from "../ui/VerdictIcon";
 
 interface VerdictFormProps {
   book: Book;
@@ -58,14 +59,16 @@ export function VerdictForm({ book }: VerdictFormProps) {
                 key={v}
                 type="button"
                 aria-pressed={verdict === v}
+                aria-label={VERDICT_LABELS[v]}
+                title={VERDICT_LABELS[v]}
                 onClick={() => setVerdict(v)}
-                className={`min-h-[44px] px-3 border text-sm font-semibold ${
+                className={`min-w-[52px] min-h-[44px] flex items-center justify-center border transition-colors duration-150 ${
                   verdict === v
                     ? "border-ink bg-ink text-paper"
                     : "border-ink-faint text-ink-soft hover:bg-gold-pale"
                 }`}
               >
-                {VERDICT_LABELS[v]}
+                <VerdictIcon verdict={v} size={20} />
               </button>
             ))}
           </div>
