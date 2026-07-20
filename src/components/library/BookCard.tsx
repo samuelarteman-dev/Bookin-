@@ -1,4 +1,5 @@
 import { Link } from "react-router-dom";
+import { Trash2 } from "lucide-react";
 import type { Book } from "../../lib/schema";
 import { STATUS_LABELS, VERDICT_LABELS } from "../../lib/labels";
 import { Cover } from "../ui/Cover";
@@ -18,12 +19,17 @@ export function Badge({ children, tone }: { children: string; tone?: "madder" | 
   );
 }
 
-export function BookCard({ book }: { book: Book }) {
+interface BookCardProps {
+  book: Book;
+  onDelete?: (book: Book) => void;
+}
+
+export function BookCard({ book, onDelete }: BookCardProps) {
   return (
-    <li className="m-0">
+    <li className="m-0 flex items-stretch border border-ink-faint bg-paper">
       <Link
         to={`/livre/${book.id}`}
-        className="flex gap-3 p-3 border border-ink-faint bg-paper hover:bg-gold-pale"
+        className="flex flex-1 min-w-0 gap-3 p-3 hover:bg-gold-pale"
       >
         <Cover coverId={book.ol?.coverId ?? null} title={book.title} size="M" />
         <span className="flex flex-col gap-1 min-w-0">
@@ -39,6 +45,17 @@ export function BookCard({ book }: { book: Book }) {
           </span>
         </span>
       </Link>
+      {onDelete ? (
+        <button
+          type="button"
+          aria-label={`Supprimer « ${book.title} »`}
+          title="Supprimer"
+          className="min-w-[44px] min-h-[44px] flex items-center justify-center self-stretch border-l border-ink-faint text-ink-soft hover:text-madder hover:bg-gold-pale"
+          onClick={() => onDelete(book)}
+        >
+          <Trash2 size={18} aria-hidden="true" />
+        </button>
+      ) : null}
     </li>
   );
 }

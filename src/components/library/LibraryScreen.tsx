@@ -1,6 +1,9 @@
-import { useState } from "react";
-import { useAppState } from "../../state/store";
+import { useEffect, useRef, useState } from "react";
+import { useActions, useAppState } from "../../state/store";
+import type { Book } from "../../lib/schema";
 import { Ornament } from "../ui/Ornament";
+import { UndoBar } from "../ui/UndoBar";
+import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { BookCard } from "./BookCard";
 import { Filters, type StatusFilter, type VerdictFilter } from "./Filters";
 import { AddBookDialog } from "./AddBookDialog";
@@ -9,15 +12,45 @@ import { ImportReview } from "./ImportReview";
 
 type View = "list" | "import";
 
-/** Bibliothèque (accueil) : livres filtrables, ajout, import en vrac (SPEC §4). */
+const UNDO_WINDOW_MS = 6000;
+
+/** Bibliothèque (accueil) : livres filtrables, ajout, suppression, import en vrac (SPEC §4). */
 export function LibraryScreen() {
   const { library } = useAppState();
+  const actions = useActions();
   const [view, setView] = useState<View>("list");
   const [importRows, setImportRows] = useState<ImportedRow[] | null>(null);
   const [status, setStatus] = useState<StatusFilter>("all");
   const [verdict, setVerdict] = useState<VerdictFilter>("all");
   const [addOpen, setAddOpen] = useState(false);
   const [importedNote, setImportedNote] = useState<string | null>(null);
+  const [toDelete, setToDelete] = useState<Book | null>(null);
+  const [pendingUndo, setPendingUndo] = useState<{ book: Book; index: number } | null>(null);
+  const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(
+    () => () => {
+      if (undoTimer.current) clearTimeout(undoTimer.current);
+    },
+    [],
+  );
+
+  const confirmDelete = () => {
+    if (!toDelete) return;
+    const removed = actions.deleteBook(toDelete.id);
+    setToDelete(null);
+    if (!removed) return;
+    if (undoTimer.current) clearTimeout(undoTimer.current);
+    setPendingUndo(removed);
+    undoTimer.current = setTimeout(() => setPendingUndo(null), UNDO_WINDOW_MS);
+  };
+
+  const undoDelete = () => {
+    if (!pendingUndo) return;
+    if (undoTimer.current) clearTimeout(undoTimer.current);
+    actions.restoreBook(pendingUndo.book, pendingUndo.index);
+    setPendingUndo(null);
+  };
 
   const filtered = library.filter((b) => {
     if (status !== "all" && b.status !== status) return false;
@@ -106,12 +139,37 @@ export function LibraryScreen() {
       ) : (
         <ul className="m-0 p-0 list-none flex flex-col gap-2" aria-label="Livres de ta bibliothèque">
           {filtered.map((b) => (
-            <BookCard key={b.id} book={b} />
+            <BookCard key={b.id} book={b} onDelete={setToDelete} />
           ))}
         </ul>
       )}
 
       <AddBookDialog open={addOpen} onClose={() => setAddOpen(false)} />
+
+      <ConfirmDialog
+        open={toDelete !== null}
+        title="Supprimer ce livre ?"
+        confirmLabel="Supprimer"
+        danger
+        onConfirm={confirmDelete}
+        onCancel={() => setToDelete(null)}
+      >
+        {toDelete ? (
+          <p className="m-0">
+            « <span className="font-serif italic">{toDelete.title}</span> » va quitter ta
+            bibliothèque, verdict et note compris. Tu auras quelques secondes pour changer
+            d'avis.
+          </p>
+        ) : null}
+      </ConfirmDialog>
+
+      {pendingUndo ? (
+        <UndoBar
+          message={`« ${pendingUndo.book.title} » supprimé.`}
+          actionLabel="Annuler"
+          onAction={undoDelete}
+        />
+      ) : null}
     </div>
   );
 }

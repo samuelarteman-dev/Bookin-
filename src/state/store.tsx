@@ -158,6 +158,8 @@ function loadAll(): AppState {
 type ReducerAction =
   | { type: "ADD_BOOK"; book: Book; signalDelta: number }
   | { type: "UPDATE_BOOK"; id: string; patch: Partial<Book>; signalDelta: number }
+  | { type: "REMOVE_BOOK"; id: string; signalDelta: number }
+  | { type: "RESTORE_BOOK"; book: Book; index: number }
   | { type: "IMPORT_BOOKS"; books: Book[]; signalDelta: number }
   | { type: "SET_AUDACITY"; audacity: Audacity }
   | { type: "SET_MAIN_BATCH"; batch: RecoBatch; at: string }
@@ -202,6 +204,29 @@ function reducer(state: AppState, action: ReducerAction): AppState {
         library: state.library.map((b) => (b.id === action.id ? { ...b, ...action.patch } : b)),
         meta: bumpSignal(state.meta, action.signalDelta),
       };
+    case "REMOVE_BOOK": {
+      const book = state.library.find((b) => b.id === action.id);
+      if (!book) return state;
+      const library = state.library.filter((b) => b.id !== action.id);
+      /* Cascade : les explications en cache de ce livre partent avec lui. */
+      let cache = state.cache;
+      const workKey = book.ol?.workKey;
+      if (workKey) {
+        const prefix = `${workKey}|`;
+        const orphans = Object.keys(cache).filter((k) => k.startsWith(prefix));
+        if (orphans.length > 0) {
+          cache = { ...cache };
+          for (const k of orphans) delete cache[k];
+        }
+      }
+      return { ...state, library, cache, meta: bumpSignal(state.meta, action.signalDelta) };
+    }
+    case "RESTORE_BOOK": {
+      const library = state.library.slice();
+      const at = Math.min(Math.max(action.index, 0), library.length);
+      library.splice(at, 0, action.book);
+      return { ...state, library };
+    }
     case "IMPORT_BOOKS":
       return {
         ...state,
@@ -336,6 +361,8 @@ export interface ImportRowInput {
 interface StoreActions {
   addBookManual(input: AddBookInput): { ok: boolean; duplicate?: boolean };
   updateBook(id: string, patch: Partial<Book>): void;
+  deleteBook(id: string): { book: Book; index: number } | null;
+  restoreBook(book: Book, index: number): void;
   importBooks(rows: ImportRowInput[], status: BookStatus): number;
   setAudacity(a: Audacity): void;
   generateMain(): Promise<ActionResult>;
@@ -576,6 +603,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           patch: next,
           signalDelta: tasteChanged ? 1 : 0,
         });
+      },
+
+      deleteBook(id) {
+        const s = get();
+        const index = s.library.findIndex((b) => b.id === id);
+        if (index === -1) return null;
+        const book = s.library[index];
+        /* Retirer un livre noté change le goût exprimé : signal +1. */
+        dispatch({ type: "REMOVE_BOOK", id, signalDelta: book.verdict ? 1 : 0 });
+        return { book, index };
+      },
+
+      restoreBook(book, index) {
+        /* Annulation d'une suppression : pas un événement de goût. */
+        dispatch({ type: "RESTORE_BOOK", book, index });
       },
 
       importBooks(rows, status) {
